@@ -49,7 +49,7 @@ uv run pytest
   pinned and checked against SHA256). `--meanings` also gets, into
   `cache/meanings/` (~40 MB), what `build --meaning-order` reads: FreeDict's
   English-Spanish TEI of WikDict (`2025.11.23`) and WikDict's en-fr/en-pt
-  SQLite exports (`2_2026-06`), all checked against SHA256. Licences in
+  SQLite exports (`2_2026-11`), all checked against SHA256. Licences in
   docs/data-sources.md.
 - `build (--jlpt N [--jlpt M ...] [--grade G ... | --joyo] | --kanji-file PATH)
   [--order jlpt|grade|file]

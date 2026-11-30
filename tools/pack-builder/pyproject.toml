@@ -6,8 +6,8 @@ requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
     "Pillow>=13.0",
-    "fonttools>=4.68",
-    "pypdf>=7.1",
+    "fonttools>=4.69",
+    "pypdf>=7.2",
 ]
 
 [project.scripts]

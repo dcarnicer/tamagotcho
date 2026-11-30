@@ -4033,3 +4033,69 @@ reads the back buffer, so it cannot prove the DMA push), the PM1
 click-to-sleep/wake and the charging state. The Cardputer had no Tamagotcho
 Wi-Fi credentials when first tested, but the v0.8.0 image joined the copied
 home network and completed the OTA.
+
+## 2026-11-30 – Upstream dependencies: the November refresh
+
+The 2026-11-19 list was checked again against every upstream; what moved:
+
+- **Firmware.** M5Unified 0.3.0 -> **0.3.1** (commit `fb20bf9`) and M5GFX
+  0.3.0 -> **0.3.1** (commit `504242a`); LovyanGFX 1.3.0 -> **1.3.1**. M5GFX
+  is now pinned in `platformio.ini` as well: M5Unified only asks for
+  `M5GFX >= <its version>`, so the registry chose the M5GFX a build got. The
+  registry still serves 0.3.0, so M5Unified 0.3.1 could not resolve without
+  the git pin, and a clean build of the old pins would get whatever the
+  registry publishes next. 0.3.1 splits one StickS3 fix across both libraries
+  (M5GFX #449 + M5Unified #453), so the two must move together. What matters
+  here:
+  - StickS3: the start-up cleared half of gpio1's function in the M5PM1 GPIO
+    function register (`0x16`) instead of gpio2's (LCD power) and gpio3's
+    (speaker amplifier). The app only writes the PM1 button registers, so it
+    is not affected either way.
+  - ESP32-S3 I2C: the input filter now has a threshold (1/16 of the bit
+    period; 400 kHz runs at about 418 kHz instead of 435 kHz). This is the
+    bus of the PM1, the BMI270 and the Cardputer's TCA8418.
+  - ESP32-S3 SPI without DMA: 32-bit register stores and loads (24-bit colour
+    writes, `readPixels()`). The app pushes 16-bit sprites through DMA.
+  - Cardputer ADV: GPIO46 (microphone data) is released after detection. The
+    app does not use the microphone.
+- **Tooling.** `setup-uv` **v10.4.0**; the release job's esptool floor is
+  **5.7** (stub flasher 2.0.0; `merge-bin` unchanged); ESP Web Tools
+  **10.5.2** on the install page (the WebUSB code and the dialogs are now
+  lazy-loaded chunks; unpkg's `?module` URL serves the entry and its chunks);
+  pack builder **pypdf 7.2**, **fonttools 4.69** (`uv lock --upgrade`; Pillow
+  13.0 and pytest 9.2 are still the latest).
+- **Data.** certifi **2026.11.20**: it drops Buypass Class 2/3, QuoVadis Root
+  CA 1 G3/3 G3 and Certigna Root CA, none of them among the eleven; the eleven
+  blocks are byte-identical, so `RootCerts.h` only changes its comment.
+  JmdictFurigana **2.3.1+2026-11-25** (237,062 lines, from 236,694). WikDict
+  **2_2026-11** (en-fr 171,847 `simple_translation` rows, from 168,195; en-pt
+  68,427, from 67,413).
+
+**WikDict's effect on the fr/pt decks.** Against `2_2026-06`, the first
+French meaning changes for 0/0/5/3/12 kanji (N5/N4/N3/N2/N1) and the first
+Portuguese one for 0/0/2/4/7. One was a clear N5 error: 行 put "voyage"
+before "aller" (it matched "journey" first). It gets an override, and so does
+行 in Portuguese, which already put "viagem" first with `2_2026-06`. Both
+restore KANJIDIC2's own first meaning (aller, ir). The others are
+defensible and stay (fr 参 visiter, 迷 être perplexe, 株 souche; pt 遊 jogar,
+婆 avó). The published `decks-v3` packs are unchanged until `decks.yml`
+runs again.
+
+**Already the latest, not moved:** platform `espressif32` 8.0.0
+(Arduino-ESP32 3.3.12, IDF 5.5.5), M5PM1 1.0.7, M5Cardputer (the keyboard
+remap in `ui/KeyInput.h`: no change since `f1392858`), PlatformIO Core
+6.2.0, KanjiVG r20260714, Noto Sans CJK 2.004, FreeDict eng-spa 2025.11.23,
+wordfreq v3.2, and the GitHub Actions majors. Arduino-ESP32 **3.3.13**
+(2026-11-17) and **4.0.0** (2026-11-19) are out, but no platform release
+carries them. The platform's `master` already has Arduino 4.0 and IDF 6.1.1,
+so the next refresh is a major move like 2026-11-19's, once platform 9 is
+published. OMW v2.0 (February) is also left out: only the research script
+`example_words_alternatives.py` reads OMW, SHA-pinned at v1.4, and no pack
+contains it.
+
+Builds pass for `sticks3`, `m5stack`, `cardputer-adv`, `tdisplay-s3` and
+the `-shots`/`-batt` variants CI builds. Native tests pass (304 cases, 1
+skipped), the pack builder passes 259 tests and `tools/release` 30. The
+combined image is 1,767,040 bytes (96.3 % of the 1.75 MiB slot, 67,968 B
+free), up 3,136 B; the T-Display-S3 image is 1,569,872 bytes. **Not
+verified on hardware yet.**

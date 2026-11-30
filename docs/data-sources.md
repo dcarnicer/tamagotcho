@@ -252,7 +252,7 @@ without words.
 ### JmdictFurigana
 
 - URL: https://github.com/Doublevil/JmdictFurigana, release
-  `2.3.1+2026-10-25`, asset `JmdictFurigana.txt` (pinned in `fetch.py`).
+  `2.3.1+2026-11-25`, asset `JmdictFurigana.txt` (pinned in `fetch.py`).
 - Owner: Doublevil. Licence: "distributed under the same licence as JMDict
   (Creative Commons Attribution-ShareAlike Licence)" (README); the code is MIT.
 - Used for: which part of each JMdict word's reading belongs to each kanji
@@ -381,9 +381,9 @@ attribution (below). `decks.yml` builds the published decks with it.
 
 ### WikDict English-French and English-Portuguese (SQLite)
 
-- URLs: https://download.wikdict.com/dictionaries/sqlite/2_2026-06/en-fr.sqlite3
-  and `.../en-pt.sqlite3` (WikDict's `2_2026-06` release, pinned in `fetch.py`
-  by SHA256; the files are 23 MB and 12 MB).
+- URLs: https://download.wikdict.com/dictionaries/sqlite/2_2026-11/en-fr.sqlite3
+  and `.../en-pt.sqlite3` (WikDict's `2_2026-11` release, pinned in `fetch.py`
+  by SHA256; the files are 25 MB and 13 MB).
 - Owner: WikDict (Karl Bartel), from Wiktionary via DBnary.
 - Licence: Creative Commons Attribution-ShareAlike 4.0 International
   (https://www.wikdict.com/page/download: "you can download the dictionaries

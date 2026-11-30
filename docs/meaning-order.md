@@ -258,15 +258,17 @@ English list has no "say"), 計 (Spanish has no gloss for "plan" but "pensar"),
 
 `decks.yml` accepts `fr` and `pt`. KANJIDIC2 has 7,643 French and 6,963
 Portuguese meanings; both are reordered by the same method with **WikDict's
-SQLite exports** en-fr and en-pt (release `2_2026-06`, CC BY-SA 4.0, pinned
+SQLite exports** en-fr and en-pt (release `2_2026-11`, CC BY-SA 4.0, pinned
 and checked against SHA256). They are smaller than the Spanish TEI's 64k
-headwords — 168,195 and 67,413 `simple_translation` rows — so fewer glosses
+headwords — 171,847 and 68,427 `simple_translation` rows — so fewer glosses
 match: in the N5-N4-N3 builds the first meaning changes for 9, 47 and 140
-French cards and 11, 46 and 154 Portuguese ones (Spanish: 14, 45 and 129).
+French cards and 10, 46 and 156 Portuguese ones (Spanish: 14, 45 and 129).
 FreeDict's own eng-fra/eng-por were not used: they are GPL-2+, which cannot be
-mixed into the CC BY-SA packs. Eight fr/pt overrides cover the same clear
+mixed into the CC BY-SA packs. Ten fr/pt overrides cover the same clear
 errors as the Spanish ones: 安 pas cher, 計 mesure / medida, 帰 retour à la
-maison / Retôrno a casa, 私 je / Eu and 失 perda. German and Italian are not
+maison / Retôrno a casa, 私 je / Eu, 失 perda and 行 aller / ir (the move
+from `2_2026-06` to `2_2026-11` matched 行 "journey" first in French, as
+Portuguese already did). German and Italian are not
 supported: KANJIDIC2 has no meanings in those languages, and WikDict only
 translates English, so there is no base list to reorder.
 
@@ -276,7 +278,7 @@ translates English, so there is no base list to reorder.
 --meanings`) prints all of this, and `--tsv` writes every change. 2,383 kanji
 (JLPT N5-N1 ∪ Jōyō). The counts below are the 2026-10-20 Spanish run; the
 later N2/N1 reviews and the fr/pt decks are described above, and a fresh run
-gives the current totals (523 English and 687 Spanish first meanings, 71
+gives the current totals (523 English and 687 Spanish first meanings, 73
 override lines).
 
 - **English**: first meaning changed for 524 kanji, stored meanings for 258;
@@ -429,13 +431,15 @@ meaning would be without it; the 12 N5-N4 lines are described above):
 | 帰 | pt | Retôrno a casa; chegar em; conduzir-se; resultar | chegar em | 帰 is the return home (帰る); "chegar em" is a related form |
 | 私 | pt | Eu; particular; me | me | 私 is "I" (わたし); "particular" is the 私的 sense |
 | 失 | pt | perda; erro; falta; desvantagem | erro | 失 is loss (失う); "erro" is the 過失 sense |
+| 行 | fr | aller; voyage | voyage | 行 is "go" (行く); WikDict 2_2026-11 matches "journey" first |
+| 行 | pt | ir; viagem; viajar | viagem | 行 is "go" (行く); "viagem" is the "journey" match |
 
 Of the original 27 rows, twenty put back KANJIDIC2's own first meaning where a
 step goes wrong (the English signal for 事, 意, 家, 早, 不, 転, 位, 刻, 息, 助,
 収; the Spanish matching for 図, 勉, 申, 過, 御, 構, 合, 組, 確); seven choose
 another of KANJIDIC2's meanings (中 dentro, 屋 shop, 計 medir, 機 machine, 突
 sudden, 説 explicar, 演 representar). The 12 N5-N4 lines are described above;
-the 9 N2, 15 N1 and 8 fr/pt lines are in the table.
+the 9 N2, 15 N1 and 10 fr/pt lines are in the table.
 
 **Still doubtful** (no override; most are defensible):
 
