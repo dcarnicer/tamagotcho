@@ -415,7 +415,7 @@ and the zone again.
 > language picker). The Cardputer ADV image is built but not verified on
 > hardware; its firmware is, flashed with PlatformIO (2026-10-21).
 >
-> The **install page** itself (ESP Web Tools 10.4.0) is new on 2026-10-22 and
+> The **install page** itself (ESP Web Tools, now 10.5.2) is new on 2026-10-22 and
 > has not been tried on hardware yet; it writes the same merged image at `0x0`
 > that the esptool and esptool-js runs above verified.
 

@@ -51,7 +51,7 @@ KLEE_SOURCES: list[tuple[str, Path]] = [
 # official notice. The JLPT vocabulary lists come from the Internet Archive's
 # copies of tanos.co.uk (the site no longer resolves), pinned to the 2011-07-22
 # snapshots and checked against SHA256.
-JMDICT_FURIGANA_RELEASE = "2.3.1%2B2026-10-25"
+JMDICT_FURIGANA_RELEASE = "2.3.1%2B2026-11-25"
 WORDFREQ_TAG = "v3.2"
 JLPT_VOCAB_SNAPSHOTS = {  # level: (Wayback timestamp, sha256)
     5: ("20110722124915", "b304d00ead721eba3db54644386405442623776b1b53bc5fa82a406cfa46f0ab"),
@@ -91,15 +91,16 @@ READINGS_SOURCES: list[tuple[str, Path]] = [
 
 # The meaning-order dictionaries, opt-in with `fetch --meanings`: FreeDict's
 # source release of WikDict's eng-spa (TEI, from Wiktionary via DBnary, CC
-# BY-SA 3.0), and WikDict's own SQLite exports of en-fr/en-pt (CC BY-SA 4.0).
+# BY-SA 4.0 since 2026.12.07, 3.0 before), and WikDict's own SQLite exports of
+# en-fr/en-pt (CC BY-SA 4.0).
 # Pinned to a dated release and checked against SHA256 (FreeDict publishes a
 # SHA512 in https://freedict.org/freedict-database.json; WikDict's SQLite
-# directory is dated 2_2026-06).
-FREEDICT_ENG_SPA_RELEASE = "2025.11.23"
-WIKDICT_RELEASE = "2_2026-06"
-SHA256[paths.FREEDICT_ENG_SPA] = "dd724fb48c5701395c15d7d648a9e6f6b75d6ff4269e465dce6d3a292700198d"
-SHA256[paths.WIKDICT_ENG_FRA] = "3908275d1c0fea866e681d5e065c25e4fd2c39a6d3d3dd23b48f351eb0e286a2"
-SHA256[paths.WIKDICT_ENG_POR] = "c37ed57201284cf187e17516fe9c6b4b6c1b9c166909a76e9c81cbdc19b961fd"
+# directory is dated 2_2026-11).
+FREEDICT_ENG_SPA_RELEASE = "2026.12.07"
+WIKDICT_RELEASE = "2_2026-11"
+SHA256[paths.FREEDICT_ENG_SPA] = "0e532cbb0054fe0eb71fd92d56e80e06476934ee2b3f6a4929a9a6ec95eb4859"
+SHA256[paths.WIKDICT_ENG_FRA] = "6596ba255ebbb3742bdb022aece43409513ebc6e89ec7d0528a9c730ec2d59db"
+SHA256[paths.WIKDICT_ENG_POR] = "12a4ecb1727d2ed18ade0c9db854769eb81e5ef516c9f18beca711282cde179b"
 MEANINGS_SOURCES: list[tuple[str, Path]] = [
     (
         f"https://download.freedict.org/dictionaries/eng-spa/{FREEDICT_ENG_SPA_RELEASE}/"

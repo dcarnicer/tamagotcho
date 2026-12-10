@@ -144,7 +144,7 @@ Scope for now: **kanji only** (no vocabulary decks).
         On `main` and in the published decks since 2026-10-20.
       - [x] Follow-up: French and Portuguese meanings in the English order too
         (2026-11-18): WikDict's en-fr/en-pt SQLite exports (CC BY-SA 4.0,
-        `2_2026-06`) are pinned and used; FreeDict's GPL eng-fra/eng-por are
+        `2_2026-06`, now `2_2026-11`) are pinned and used; FreeDict's GPL eng-fra/eng-por are
         not. The dictionaries are smaller than the Spanish one, so fewer
         glosses match (docs/meaning-order.md).
       - [x] Hand-check the N1 meaning changes the report flags (2026-11-18;

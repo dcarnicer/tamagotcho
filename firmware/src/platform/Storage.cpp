@@ -7,7 +7,6 @@
 #include <dirent.h>
 #include <esp_heap_caps.h>
 #include <ff.h>
-#include <mbedtls/sha256.h>
 #include <sd_diskio.h>
 #include <sys/stat.h>
 #include <vfs_api.h>
@@ -21,6 +20,7 @@
 #include "platform/FsQuiet.h"
 #include "platform/FsSrsFile.h"
 #include "platform/PackHash.h"
+#include "platform/Sha256.h"
 
 namespace tgc {
 namespace storage {
@@ -266,9 +266,8 @@ bool copyFile(const String& from, const String& to, uint8_t digest[32], CopyProg
     File out = openFile(to, "w");
     if (!out) return false;
     uint8_t* buf = static_cast<uint8_t*>(std::malloc(kCopyChunk));
-    mbedtls_sha256_context sha;
-    mbedtls_sha256_init(&sha);
-    bool ok = buf && (!digest || mbedtls_sha256_starts(&sha, 0) == 0);
+    Sha256 sha;
+    bool ok = buf && (!digest || sha.ok());
     const size_t expected = in.size();
     size_t done = 0;
     while (ok && done < expected) {
@@ -277,13 +276,12 @@ bool copyFile(const String& from, const String& to, uint8_t digest[32], CopyProg
             ok = false;
             break;
         }
-        if (digest) ok = mbedtls_sha256_update(&sha, buf, static_cast<size_t>(n)) == 0;
+        if (digest) ok = sha.update(buf, static_cast<size_t>(n));
         if (ok) ok = out.write(buf, static_cast<size_t>(n)) == static_cast<size_t>(n);
         done += static_cast<size_t>(n);
         if (progress) progress(done, ctx);
     }
-    if (ok && digest) ok = mbedtls_sha256_finish(&sha, digest) == 0;
-    mbedtls_sha256_free(&sha);
+    if (ok && digest) ok = sha.finish(digest);
     std::free(buf);
     in.close();
     out.flush();

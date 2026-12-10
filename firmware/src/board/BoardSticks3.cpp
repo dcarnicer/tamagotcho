@@ -26,7 +26,7 @@ constexpr gpio_num_t kSelectPin = GPIO_NUM_11;  // BtnA, front button, active lo
 // M5GFX drives the StickS3 backlight (GPIO38) from LEDC channel 7 at 256 Hz with
 // 9-bit duty. 256 Hz is audible: the current pulses make the charger's inductor
 // buzz while on USB. Moved above the audible range.
-// Arduino-ESP32 3.x addresses LEDC by pin, not by channel. M5GFX attaches the
+// Arduino-ESP32 3.x and 4.x address LEDC by pin, not by channel. M5GFX attaches the
 // panel backlight (GPIO38) with ledcAttach(), so this finds its channel.
 constexpr uint8_t kBacklightPin = 38;
 constexpr uint8_t kBacklightBits = 9;
