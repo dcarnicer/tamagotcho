@@ -4099,3 +4099,88 @@ skipped), the pack builder passes 259 tests and `tools/release` 30. The
 combined image is 1,767,040 bytes (96.3 % of the 1.75 MiB slot, 67,968 B
 free), up 3,136 B; the T-Display-S3 image is 1,569,872 bytes. **Not
 verified on hardware yet.**
+
+## 2026-12-10 – Upstream dependencies: Arduino 4 and the December refresh
+
+The 2026-11-30 refresh was not merged yet when the list was checked again,
+and platform `espressif32` **9.0.0** had come out the same day. This pass
+builds on it (both go to `main` together) and moves:
+
+- **Firmware.** `espressif32` 8.0.0 -> **9.0.0**: Arduino-ESP32 **4.0.0**
+  on IDF **6.1.1** (from 3.3.12 / IDF 5.5.5), GCC **15.2**. M5Unified/M5GFX
+  0.3.1, LovyanGFX 1.3.1 and M5PM1 1.0.7 are still the latest releases and
+  build unchanged (their `develop` branches only add DSI and picolibc work
+  since). Code changes forced by the new core:
+  - **mbedTLS 4 makes PSA the public crypto API** and drops
+    `mbedtls_sha256_*`. `platform/Sha256.h` is a small class over
+    `psa_hash_*` (still on the S3's SHA accelerator) and serves the
+    download check (`NetFetch`), the installed-deck digest (`PackHash`) and
+    the card copy (`Storage::copyFile`). IDF initialises PSA at boot; the
+    class calls the idempotent `psa_crypto_init()` anyway. A failed step
+    makes `finish()` fail, so a download is never compared against an
+    unwritten digest.
+  - `esp_rtc_get_time_us()` moved to `<esp_rtc_time.h>` (the Cardputer file
+    included the old private `soc/esp32s3/rtc.h`).
+  - Checked and unchanged: `initArduino()`'s `verifyRollbackLater()` hook,
+    LEDC addressed by pin, FatFs without exFAT (`FF_FS_EXFAT 0`, LFN 255),
+    the bootloader's `APP_ROLLBACK_ENABLE` and
+    `SKIP_VALIDATE_IN_DEEP_SLEEP`, `boot_app0.bin`'s path, and newlib as the
+    C library. **The TLS `close(0)` workaround is still needed**: 4.0's
+    `stop_ssl_socket()` still ends with `memset()`. TLS stays 1.2-only in
+    the precompiled libs; mbedTLS 4 drops the finite-field DHE and RSA key
+    exchanges, which GitHub's servers do not need (ECDHE).
+- **`-DCORE_DEBUG_LEVEL=1` is gone from `platformio.ini`.** The framework's
+  builder always defines `CORE_DEBUG_LEVEL=0` after the env's flags, so ours
+  never took effect (platform 8 did the same) and only printed a
+  "redefined" warning per file, 1,250 in a CI run. The image is the same
+  size without it.
+- **Tooling.** `setup-uv` **v10.4.2** (v10.4.1 refreshes uv checksums,
+  v10.4.2 fixes the Astral-mirror opt-out we do not use); pack builder
+  **pypdf 7.3.1** (the Jōyō table parses identically: 2,136 kanji, 4,388
+  readings); `uv lock --upgrade` moved nothing else.
+- **Data.** FreeDict eng-spa **2026.12.07** (from 2025.11.23): 63,012
+  English keys and 138,983 translations after normalisation (from 58,867 and
+  125,846). Its TEI header now says **CC BY-SA 4.0** (the release before
+  said 3.0); packs were CC BY-SA 4.0 already, and `Credits.h` still says
+  "3.0/4.0", which covers both.
+
+**FreeDict's effect on the Spanish decks.** Against 2025.11.23, the first
+Spanish meaning changes for 2/5/21/16/68 kanji (N5-N1, 110 of the Jōyō). The
+new release adds translations, so ties break differently, and it drops some
+for common glosses ("frontera" for boundary, "norma" for standard, "celebrar"
+for hold, "detener" for apprehend, "guiar" for conduct, "anochecer" for
+evening). Ten overrides keep the published first meaning where the new one
+is a narrow or wrong sense or a typo: 界 frontera (not borde), 居 existir
+(not vivir con), 暮 anochecer (not finalizar), 規 norma (not compás), 児
+recién nacido (not cría), 導 guiar (not conductor), 催 celebrar, 累 apilar
+(not compromiso), 逮 detener (not perseguir) and 妥 amable (KANJIDIC2's
+"pacifico" lacks its accent). The rest are defensible and stay (天 cielo, 話
+charla, 問 pregunta, 帰 regreso, 株 acciones de bolsa...); docs/meaning-order.md
+lists them. The override table has 83 lines (the test's cap went from 80 to
+100). The reviewed example-gloss tables do not change (`sync-glosses` would
+append no row for N5/N4). The published `decks-v3` packs keep the old order
+until `decks.yml` runs again.
+
+**Already the latest, not moved:** M5Unified/M5GFX 0.3.1, LovyanGFX 1.3.1,
+M5PM1 1.0.7, M5Cardputer 1.2.0, PlatformIO Core 6.2.0, esptool 5.7.0, ESP
+Web Tools 10.5.2, certifi 2026.11.20, JmdictFurigana 2.3.1+2026-11-25,
+WikDict 2_2026-11, KanjiVG r20260714, Noto Sans CJK 2.004, wordfreq v3.2,
+Pillow 13.0, fonttools 4.69.1, pytest 9.2 and the GitHub Actions majors.
+
+All nine CI/release environments build; native tests pass (304 cases, 1
+skipped), the pack builder passes 259 tests, `tools/release` 30 and
+`tools/quiz-log` 9. Image sizes:
+
+| Image | 2026-11-30 | Arduino 4 | Slot use |
+|---|---:|---:|---|
+| `m5stack` (StickS3 + Cardputer ADV) | 1,767,040 | 1,777,875 | 96.9 % of 1.75 MiB, 57,133 B free |
+| `sticks3` | — | 1,772,971 | 96.6 % |
+| `cardputer-adv` | — | 1,729,271 | 94.2 % |
+| `tdisplay-s3` | 1,569,872 | 1,597,391 | 76.2 % of 2 MiB |
+
+**Not verified on hardware yet.** What has to be: OTA into the IDF 6.1.1
+image from devices that keep the IDF 5.5 bootloader (v0.9.0) and the IDF
+4.4 one (v0.8.0), TLS to GitHub with mbedTLS 4, a deck download and a card
+copy through the PSA hash, deep sleep and wake, and the 2026-11-30
+physical checks still open (Cardputer keypresses, PM1 button, backlight,
+IMU rotation).
