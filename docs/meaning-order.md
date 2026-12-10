@@ -82,15 +82,15 @@ used: the build is reproducible and offline once the cache is filled.
 | **JLPT vocabulary lists** (Jonathan Waller, tanos.co.uk; already fetched by `fetch --readings`) | 7,224 N5-N1 (word, reading) pairs | CC BY (docs/common-readings.md) | **used** (learner signal): which words a learner meets with the kanji, and how early |
 | **JMdict** (`JMdict_e`, English; already fetched by `fetch --readings`) | the English glosses of those words, by sense | CC BY-SA 4.0 (EDRDG), its Japanese and English parts | **used** (learner signal): 7,184 of the words found |
 | wordfreq (already in the cache) | word frequencies | CC BY-SA 4.0 | tried as an extra weight, no gain on the test cases: **not used** |
-| **FreeDict eng-spa** (WikDict) | 64,258 English headwords with their Spanish translations, per sense, from Wiktionary via DBnary | **CC BY-SA 3.0** (the TEI header and `COPYING`); a later version (4.0) is allowed for adaptations (§4(b)) | **used** (Spanish by English): a dated release (`2025.11.23`), 3.7 MB, SHA256-pinned |
-| **the override table** (`tools/pack-builder/data/meaning_overrides.tsv`) | 39 hand-checked first meanings | written by the project, distributed with the packs under CC BY-SA | **used** (last step) |
+| **FreeDict eng-spa** (WikDict) | 68,800 English headwords with their Spanish translations, per sense, from Wiktionary via DBnary | **CC BY-SA 4.0** (the TEI header since `2026.12.07`; up to `2025.11.23` it said 3.0, as `COPYING` still does, and 3.0 allows a later version for adaptations, §4(b)) | **used** (Spanish by English): a dated release (`2026.12.07`), 2.8 MB, SHA256-pinned |
+| **the override table** (`tools/pack-builder/data/meaning_overrides.tsv`) | 82 hand-checked first meanings | written by the project, distributed with the packs under CC BY-SA | **used** (last step) |
 | WikDict SQLite (`en-es`, `es-en`, `en-fr`, `en-pt`) | the same data, newer, both directions and French/Portuguese | CC BY-SA | not used: one unversioned URL regenerated in place, cannot be pinned. Only used to estimate fr/pt (below) |
 | kaikki.org (wiktextract) | English Wiktionary | Wiktionary's (CC BY-SA, GFDL) | not used: 1.05 GB for the Spanish file, 24 GB raw, regenerated weekly at fixed URLs |
 | **full multilingual JMdict** (`JMdict.gz`) | 68,452 Spanish glosses next to the English ones | **unclear**: the EDRDG licence covers "the Japanese and English components (the translational equivalents in other languages, e.g. German, French, Dutch, etc. are covered by separate copyright held by the compilers of that material)" | **not usable** (prototyped: 281 more Spanish glosses matched) |
 | Apertium `apertium-en-es` | English-Spanish bilingual dictionary | GPL-2.0 | not usable (not compatible with CC BY-SA 4.0 output) |
 
 URLs: FreeDict database (release, checksum) https://freedict.org/freedict-database.json,
-download https://download.freedict.org/dictionaries/eng-spa/2025.11.23/ ·
+download https://download.freedict.org/dictionaries/eng-spa/2026.12.07/ ·
 WikDict https://www.wikdict.com/page/about, files https://download.wikdict.com/dictionaries/sqlite/2/ ·
 DBnary licence https://kaiko.getalp.org/about-dbnary/ ("Dbnary is derived from
 Wiktionary and is distributed under Creative Commons Attribution-ShareAlike
@@ -102,11 +102,13 @@ tanos.co.uk "Use my data!" https://web.archive.org/web/20250117052055/https://ww
 **FreeDict's licence chain.** Wiktionary (CC BY-SA, GFDL) → DBnary (Gilles
 Sérasset, extracts the translations; dataset CC BY-SA 3.0) → WikDict (Karl
 Bartel, builds the bilingual dictionaries, CC BY-SA) → FreeDict release
-`eng-spa 2025.11.23` ("English-español FreeDict+WikDict dictionary"; TEI
+`eng-spa 2026.12.07` ("English-español FreeDict+WikDict dictionary"; TEI
 `availability`: "Licensed under the Creative Commons Attribution-ShareAlike
-3.0 Unported license"; the archive ships the licence as `COPYING`). CC BY-SA
-3.0 §4(b) lets an adaptation be distributed under "a later version of this
-License with the same License Elements", so it fits the packs' CC BY-SA 4.0, as
+4.0 International license", the packs' own licence). Up to `2025.11.23` the
+header said "Attribution-ShareAlike 3.0 Unported", and the archive's
+`COPYING` still holds the 3.0 legal code; CC BY-SA 3.0 §4(b) lets an
+adaptation be distributed under "a later version of this License with the
+same License Elements", so that fits the packs' CC BY-SA 4.0 too, as
 KanjiVG's CC BY-SA 3.0 already does.
 
 ## Method (`tamagotcho_pack/meanings.py`)
@@ -259,10 +261,10 @@ English list has no "say"), 計 (Spanish has no gloss for "plan" but "pensar"),
 `decks.yml` accepts `fr` and `pt`. KANJIDIC2 has 7,643 French and 6,963
 Portuguese meanings; both are reordered by the same method with **WikDict's
 SQLite exports** en-fr and en-pt (release `2_2026-11`, CC BY-SA 4.0, pinned
-and checked against SHA256). They are smaller than the Spanish TEI's 64k
+and checked against SHA256). They are smaller than the Spanish TEI's 69k
 headwords — 171,847 and 68,427 `simple_translation` rows — so fewer glosses
 match: in the N5-N4-N3 builds the first meaning changes for 9, 47 and 140
-French cards and 10, 46 and 156 Portuguese ones (Spanish: 14, 45 and 129).
+French cards and 10, 46 and 156 Portuguese ones (Spanish: 15, 43 and 124).
 FreeDict's own eng-fra/eng-por were not used: they are GPL-2+, which cannot be
 mixed into the CC BY-SA packs. Ten fr/pt overrides cover the same clear
 errors as the Spanish ones: 安 pas cher, 計 mesure / medida, 帰 retour à la
@@ -278,7 +280,7 @@ translates English, so there is no base list to reorder.
 --meanings`) prints all of this, and `--tsv` writes every change. 2,383 kanji
 (JLPT N5-N1 ∪ Jōyō). The counts below are the 2026-10-20 Spanish run; the
 later N2/N1 reviews and the fr/pt decks are described above, and a fresh run
-gives the current totals (523 English and 687 Spanish first meanings, 73
+gives the current totals (523 English and 685 Spanish first meanings, 82
 override lines).
 
 - **English**: first meaning changed for 524 kanji, stored meanings for 258;
@@ -433,13 +435,30 @@ meaning would be without it; the 12 N5-N4 lines are described above):
 | 失 | pt | perda; erro; falta; desvantagem | erro | 失 is loss (失う); "erro" is the 過失 sense |
 | 行 | fr | aller; voyage | voyage | 行 is "go" (行く); WikDict 2_2026-11 matches "journey" first |
 | 行 | pt | ir; viagem; viajar | viagem | 行 is "go" (行く); "viagem" is the "journey" match |
+| 界 | es | frontera | borde | FreeDict 2026.12.07 drops "frontera" for "boundary"; nothing matches and "borde" (edge) comes first; 界 is a boundary, a realm (境界, 世界) |
+| 居 | es | existir; residir | vivir con | FreeDict 2026.12.07 lists "vivir" for "to be", which puts the narrow "vivir con" (同居) first; 居 is to be, exist (居る), reside (住居) |
+| 暮 | es | anochecer | finalizar | FreeDict 2026.12.07 drops "anochecer" for "evening"; "finalizar" ("season's end", 年の暮れ) then comes first; 暮 is nightfall (夕暮れ) |
+| 規 | es | norma | compás | FreeDict 2026.12.07 drops "norma" for "standard"; "compás" (the drawing compass) then comes first; 規 is a rule, a standard (規則, 規準) |
+| 児 | es | recién nacido; chiquillo | cría | "cría" (young of animals) matches the third English gloss through a head word; 児 is a child, a baby (児童, 幼児) |
+| 導 | es | guiar | conductor | FreeDict 2026.12.07 drops "guiar" for "conduct"; "conductor" (driver; 導体) then comes first; 導 guides, leads (導く, 指導) |
+| 催 | es | celebrar | efectuar según los planes | FreeDict 2026.12.07 drops "celebrar" for "hold"; nothing matches and "efectuar según los planes" comes first; 催す holds an event (開催) |
+| 累 | es | apilar | compromiso | FreeDict 2026.12.07 drops "amontonar" for "accumulate"; "compromiso" (involvement) then comes first; 累 accumulates (累積, 累計) |
+| 逮 | es | detener; arrestar | perseguir | FreeDict 2026.12.07 drops "detener" for "apprehend"; "perseguir" (chase) then comes first; 逮 is arrest (逮捕) |
 
 Of the original 27 rows, twenty put back KANJIDIC2's own first meaning where a
 step goes wrong (the English signal for 事, 意, 家, 早, 不, 転, 位, 刻, 息, 助,
 収; the Spanish matching for 図, 勉, 申, 過, 御, 構, 合, 組, 確); seven choose
 another of KANJIDIC2's meanings (中 dentro, 屋 shop, 計 medir, 機 machine, 突
 sudden, 説 explicar, 演 representar). The 12 N5-N4 lines are described above;
-the 9 N2, 15 N1 and 10 fr/pt lines are in the table.
+the 9 N2, 15 N1 and 10 fr/pt lines are in the table, and so are the nine
+Spanish lines of the move from FreeDict `2025.11.23` to `2026.12.07`
+(2026-12-10). That release drops some translations of common English glosses
+("frontera" for "boundary", "norma" for "standard", "celebrar" for "hold") and
+adds others; it changes the first Spanish meaning of 2, 5, 21, 16 and 68
+N5-N1 kanji. The nine lines keep the published first meaning where the new
+one is a narrow or wrong sense (界 borde, 規 compás, 逮 perseguir); the other
+changes are defensible and stay (天 cielo, 話 charla, 問 pregunta, 株
+acciones de bolsa).
 
 **Still doubtful** (no override; most are defensible):
 
