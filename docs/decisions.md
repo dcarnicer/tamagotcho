@@ -4220,6 +4220,18 @@ into app1 in about 15 s each time:
 Each booted, was marked valid after its 10 s and kept settings, decks and
 progress across a reset. A reset two seconds after one first boot, before
 the mark, sent the device back to the previous slot and the image was
-remembered as rolled back, as designed. Still to check by hand: the PM1
-click (sleep and wake), the backlight and the panel itself; the Cardputer
-ADV and the T-Display-S3 were not connected.
+remembered as rolled back, as designed.
+
+**Cardputer ADV, the same day**, with the combined `m5stack-shots` image after
+a full-flash backup (it ran Meshtastic; restored afterwards): the PSRAM
+probe fails and the boot goes on, as before; TCA8418 ready, the 29.7 GB card
+mounted and the N2-Spanish deck streamed from it with 200 KB of internal
+heap free. Without PSRAM, mbedTLS 4 still reads the catalog over TLS and
+downloads `n1-es` (2,088,096 B, about 23 s) and `n2-es` (the loaded deck,
+replaced and reopened) onto the card through the PSA hash. OTA v0.10.1 ->
+v0.10.2 took 20 s and was marked valid. Deep sleep and a key wake worked
+("woke after 931 s", the time it slept, so `esp_rtc_get_time_us()` holds
+across it). Still to check by hand: the StickS3's PM1 click, backlight and
+panel, and real Cardputer keypresses; the T-Display-S3 was not connected,
+so its Arduino 4 image is released untested on a board (it has the same
+rollback protection).
