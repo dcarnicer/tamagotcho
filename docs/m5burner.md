@@ -70,14 +70,21 @@ boot on a Cardputer with a full card.
 **v0.7.2** (2026-11-06) adds the full-screen notice when a newer firmware is
 found.
 
-**v0.8.0 is the latest release** (2026-11-18): French and Portuguese join the
-UI, the language picker and the first-boot question, the deck set grows to 24
-packs, and the N5/N4 French/Portuguese example words get reviewed glosses.
-Submit **v0.8.0**: the release carries `tamagotcho-latest.bin`, the merged
-`m5stack` image for the Publish dialog (the same file M5Launcher and esptool
-use). Its version description is the first lines of
-`docs/releases/v0.8.0.md` plus the fresh-install paragraph below (M5Burner
-users come from v0.6.0 or older); the older assets remain on their releases.
+**The listing on 2026-12-10**: v0.9.0 (2026-11-19), v0.8.0 (2026-11-18),
+v0.7.2 (2026-11-06), v0.6.0 and v0.4.1 are published; v0.7.0 and v0.5.1 were
+rejected; v0.7.1 and v0.4.0 are private drafts. v0.8.0 brought French and
+Portuguese to the UI and the 24-pack deck set; v0.9.0 moved to Arduino 3.
+
+**v0.10.0** (2026-12-10, Arduino 4) was submitted as Public on 2026-12-10 (pending review) with
+the release's `tamagotcho-latest.bin`. Its version description is a short
+summary of `docs/releases/v0.10.0.md`, then two paragraphs for the two kinds of
+M5Burner user: a device on v0.8.0 or v0.9.0 updates over Wi-Fi from
+**Settings › Device › Firmware** and keeps everything (burning keeps the decks
+and progress but erases the settings); a device on v0.6.0 or older gets the
+fresh-install paragraph below. Before submitting, that exact file (sha256
+`b751bb79…`, 1,852,736 bytes) was written at `0x0` on a StickS3 and booted
+"Tamagotcho v0.10.0" in `app0` with its deck and progress. Each release adds a
+version the same way; the older assets remain on their releases.
 
 **v0.7.0's new layout** moves the deck storage, so Burning v0.7.0 or later
 over v0.6.0 or older loses the decks and the progress as well as the settings.
@@ -89,11 +96,11 @@ install it, and to start again from scratch. v0.7.0's version description
 gives its news, the fresh-install warning with the progress backup, and one
 line for everything since v0.4.1.
 
-For v0.8.0 use the first lines of `docs/releases/v0.8.0.md` plus this
-paragraph (M5Burner users are coming from v0.6.0 or older):
+The fresh-install paragraph, with the version number of the release (users
+still on v0.6.0 or older):
 
 > **Coming from v0.6.0 or older?** v0.7.0 changed the flash layout, so burning
-> v0.8.0 is a fresh install: the settings, decks and progress in the
+> v0.10.0 is a fresh install: the settings, decks and progress in the
 > device's memory are erased. Before flashing, open the portal page ›
 > **Advanced › Progress backup** and download the file; after, download the
 > decks again and restore the progress. Guide:
@@ -102,14 +109,14 @@ paragraph (M5Burner users are coming from v0.6.0 or older):
 | field | value |
 |---|---|
 | Name | `Tamagotcho` |
-| Version | the release tag, e.g. `v0.8.0` |
+| Version | the release tag, e.g. `v0.10.0` |
 | Devices | StickS3, Cardputer ADV |
 | Categories | Development & Learning, Productivity |
 | Project link | `https://github.com/dcarnicer/tamagotcho` |
 | Firmware package | `tamagotcho-latest.bin` |
 | Cover | `docs/images/cover.png` (1280x720); `cover-cardputer.png` is the Cardputer's |
 | Description | the text below (shared by all versions) |
-| Version description | the first lines of `docs/releases/<tag>.md`; for v0.8.0 add the fresh-install paragraph above |
+| Version description | a summary of `docs/releases/<tag>.md`, the over-the-air paragraph and the fresh-install paragraph above |
 
 ## Description
 
