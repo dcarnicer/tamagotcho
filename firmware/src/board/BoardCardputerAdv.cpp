@@ -24,7 +24,7 @@
 #include <driver/rtc_io.h>
 #include <esp_random.h>
 #include <esp_sleep.h>
-#include <soc/esp32s3/rtc.h>
+#include <esp_rtc_time.h>
 
 namespace tgc {
 namespace board {
