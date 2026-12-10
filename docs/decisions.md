@@ -4167,16 +4167,41 @@ Web Tools 10.5.2, certifi 2026.11.20, JmdictFurigana 2.3.1+2026-11-25,
 WikDict 2_2026-11, KanjiVG r20260714, Noto Sans CJK 2.004, wordfreq v3.2,
 Pillow 13.0, fonttools 4.69.1, pytest 9.2 and the GitHub Actions majors.
 
-All nine CI/release environments build; native tests pass (304 cases, 1
-skipped), the pack builder passes 259 tests, `tools/release` 30 and
-`tools/quiz-log` 9. Image sizes:
+**The m5stack image no longer fit its slot.** Arduino 4 makes the app image
+about 69 KB larger (the m5stack image 1,767,104 -> 1,835,808 B, 800 B over the
+1,835,008 B slot): the code in flash grows by 74 KB, mostly the new crypto
+library (TF-PSA, about 24 KB more than mbedcrypto) and the Wi-Fi stack
+(net80211 and wpa_supplicant, about 27 KB), all precompiled. PlatformIO's
+"Flash used" line stopped matching the image with platform 9 (it printed
+1,777,875 B, 96.9 %, for the 1,835,808 B image), so only the release's slot
+check (`tools/release/firmware_manifest.py`, also run by `build_dist.py`)
+caught it; CI builds do not run it. Two fixes were tried:
 
-| Image | 2026-11-30 | Arduino 4 | Slot use |
-|---|---:|---:|---|
-| `m5stack` (StickS3 + Cardputer ADV) | 1,767,040 | 1,777,875 | 96.9 % of 1.75 MiB, 57,133 B free |
-| `sticks3` | — | 1,772,971 | 96.6 % |
-| `cardputer-adv` | — | 1,729,271 | 94.2 % |
-| `tdisplay-s3` | 1,569,872 | 1,597,391 | 76.2 % of 2 MiB |
+- **LTO** does not link as the build stands: PlatformIO archives with plain
+  `ar` (the linker then needs the LTO plugin for the framework's own
+  archive) and the core's `--wrap` symbols go missing. Dropped.
+- **`-fno-exceptions` for `src/`** (in each board env's `build_src_flags`,
+  so the framework and the libraries keep `-fexceptions`). The app never
+  catches: an exception could only reach `terminate()` and a reset, the
+  same end a failed throwing allocation still has, and the allocations
+  that matter use `new (std::nothrow)`. Without the unwind tables and
+  landing pads the m5stack image is **1,787,200 B (97.4 %, 47,808 B
+  free)**.
+
+All ten environments build (the nine CI/release ones plus `sticks3-dev`);
+native tests pass (304 cases, 1 skipped), the pack builder passes 259 tests,
+`tools/release` 30 and `tools/quiz-log` 9, and `build_dist.py --version
+v0.10.0` produces the full release set. App image sizes (the `.bin`, as the
+slot check measures it):
+
+| Image | 2026-11-30 | Arduino 4 | + `-fno-exceptions` | Slot use |
+|---|---:|---:|---:|---|
+| `m5stack` (StickS3 + Cardputer ADV) | 1,767,104 | 1,835,808 | 1,787,200 | 97.4 % of 1.75 MiB, 47,808 B free |
+| `tdisplay-s3` | 1,569,872 | 1,637,712 | 1,590,816 | 75.9 % of 2 MiB |
+
+The combined slot has less room than before (67,968 B free on 2026-11-30):
+the next features still need size work (the portal's HTML is the largest
+block of our own) or a partition rethink.
 
 **Not verified on hardware yet.** What has to be: OTA into the IDF 6.1.1
 image from devices that keep the IDF 5.5 bootloader (v0.9.0) and the IDF
