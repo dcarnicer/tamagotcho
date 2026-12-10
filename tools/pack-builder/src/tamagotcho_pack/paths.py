@@ -31,7 +31,7 @@ JOYO_PDF = READINGS_DIR / "joyokanjihyo_20101130.pdf"
 # Input of `build --meaning-order` (docs/meaning-order.md): only
 # `fetch --meanings` gets it. FreeDict's English-Spanish dictionary (WikDict).
 MEANINGS_DIR = CACHE / "meanings"
-FREEDICT_ENG_SPA = MEANINGS_DIR / "freedict-eng-spa-2025.11.23.src.tar.xz"
+FREEDICT_ENG_SPA = MEANINGS_DIR / "freedict-eng-spa-2026.12.07.src.tar.xz"
 WIKDICT_ENG_FRA = MEANINGS_DIR / "en-fr.sqlite3"
 WIKDICT_ENG_POR = MEANINGS_DIR / "en-pt.sqlite3"
 # One dictionary per deck language that `--meaning-order` can reorder. Spanish

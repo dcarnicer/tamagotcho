@@ -349,25 +349,32 @@ attribution (below). `decks.yml` builds the published decks with it.
 
 ### FreeDict English-Spanish dictionary (WikDict)
 
-- URL: https://download.freedict.org/dictionaries/eng-spa/2025.11.23/freedict-eng-spa-2025.11.23.src.tar.xz
-  (FreeDict release `2025.11.23`, listed with its SHA512 in
+- URL: https://download.freedict.org/dictionaries/eng-spa/2026.12.07/freedict-eng-spa-2026.12.07.src.tar.xz
+  (FreeDict release `2026.12.07`, listed with its SHA512 in
   https://freedict.org/freedict-database.json; pinned in `fetch.py` by SHA256).
-  The archive holds the TEI dictionary (64,258 English headwords, their
-  Spanish translations per sense) and the licence (`COPYING`); the builder
+  The archive holds the TEI dictionary (68,800 English headwords, their
+  Spanish translations per sense) and a licence file (`COPYING`); the builder
   reads the TEI from the archive.
 - Owner: Karl Bartel (WikDict, maintainer of the FreeDict release), from
   Wiktionary via DBnary (Gilles Sérasset).
-- Licence: Creative Commons Attribution-ShareAlike 3.0 Unported (the TEI
-  header: "Licensed under the Creative Commons Attribution-ShareAlike 3.0
-  Unported license"; https://creativecommons.org/licenses/by-sa/3.0/legalcode).
+- Licence: Creative Commons Attribution-ShareAlike 4.0 International (the TEI
+  header: "Copyright (C) 2002-2026 Wiktionary contributors", "Copyright (C)
+  2014-2026 Karl Bartel (WikDict)", "Licensed under the Creative Commons
+  Attribution-ShareAlike 4.0 International license";
+  https://creativecommons.org/licenses/by-sa/4.0/legalcode). Up to
+  `2025.11.23` the header said "Creative Commons Attribution-ShareAlike 3.0
+  Unported", and the archive's `COPYING` (unchanged since 2018) still holds
+  the CC BY-SA 3.0 legal code.
   DBnary: "Dbnary is derived from Wiktionary and is distributed under Creative
   Commons Attribution-ShareAlike 3.0" (https://kaiko.getalp.org/about-dbnary/);
   WikDict: "Data from Wiktionary via DBnary licensed under the Creative Commons
-  Attribution-ShareAlike License" (https://www.wikdict.com/page/about). CC BY-SA
+  Attribution-ShareAlike License" (https://www.wikdict.com/page/about). Either
+  way packs stay CC BY-SA 4.0: it is the release's own licence, and CC BY-SA
   3.0 §4(b) lets an adaptation use a later version with the same licence
-  elements, so packs stay CC BY-SA 4.0 (as with KanjiVG).
+  elements (as with KanjiVG).
 - Required attribution: "Spanish meaning order from FreeDict's English-Spanish
-  dictionary (WikDict, from Wiktionary via DBnary), CC BY-SA 3.0."
+  dictionary (WikDict, from Wiktionary via DBnary), CC BY-SA 4.0." (Packs
+  built from `2025.11.23` and earlier: CC BY-SA 3.0.)
 - Used for: which English gloss each Spanish gloss translates (with
   normalisation and related forms, docs/meaning-order.md).
 - Not used, by licence: the full multilingual JMdict's Spanish glosses. The
@@ -402,7 +409,7 @@ attribution (below). `decks.yml` builds the published decks with it.
 ### Meaning overrides (project-authored)
 
 - File: `tools/pack-builder/data/meaning_overrides.tsv`, committed in this
-  repository (not downloaded): a short hand-checked table (39 lines) that puts
+  repository (not downloaded): a short hand-checked table (82 lines) that puts
   one of KANJIDIC2's own meanings first for a kanji and language where the
   steps above go wrong (機 "machine", 申 "decir"), with the reason.
 - Authored by the Tamagotcho project. Licence: it is distributed with the packs
@@ -465,9 +472,11 @@ shown, in every language.
   (2026-11-18); French and Portuguese N5 and N4 (2026-11-18).
 - Authored by the Tamagotcho project, distributed with the packs under CC BY-SA
   4.0. Derived from JMdict_e's English glosses (EDRDG, CC BY-SA 4.0) and, where
-  a draft kept its suggestion, FreeDict eng-spa (CC BY-SA 3.0, above) or
-  WikDict's en-fr/en-pt SQLite exports (CC BY-SA 4.0, above). No text from
-  JMdict's translated glosses (docs/example-words.md, "Alternatives").
+  a draft kept its suggestion, FreeDict eng-spa (CC BY-SA 3.0 up to
+  `2025.11.23`, which the reviewed rows came from; 4.0 since `2026.12.07`;
+  above) or WikDict's en-fr/en-pt SQLite exports (CC BY-SA 4.0, above). No
+  text from JMdict's translated glosses (docs/example-words.md,
+  "Alternatives").
 
 Test fixtures: `tools/pack-builder/tests/data/mini_jmdict.xml`,
 `mini_furigana.txt` and `mini_glosses_es.tsv` are hand-written miniatures in
