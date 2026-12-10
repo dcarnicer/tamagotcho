@@ -409,7 +409,7 @@ attribution (below). `decks.yml` builds the published decks with it.
 ### Meaning overrides (project-authored)
 
 - File: `tools/pack-builder/data/meaning_overrides.tsv`, committed in this
-  repository (not downloaded): a short hand-checked table (82 lines) that puts
+  repository (not downloaded): a short hand-checked table (83 lines) that puts
   one of KANJIDIC2's own meanings first for a kanji and language where the
   steps above go wrong (機 "machine", 申 "decir"), with the reason.
 - Authored by the Tamagotcho project. Licence: it is distributed with the packs

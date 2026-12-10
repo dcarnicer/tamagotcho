@@ -83,7 +83,7 @@ used: the build is reproducible and offline once the cache is filled.
 | **JMdict** (`JMdict_e`, English; already fetched by `fetch --readings`) | the English glosses of those words, by sense | CC BY-SA 4.0 (EDRDG), its Japanese and English parts | **used** (learner signal): 7,184 of the words found |
 | wordfreq (already in the cache) | word frequencies | CC BY-SA 4.0 | tried as an extra weight, no gain on the test cases: **not used** |
 | **FreeDict eng-spa** (WikDict) | 68,800 English headwords with their Spanish translations, per sense, from Wiktionary via DBnary | **CC BY-SA 4.0** (the TEI header since `2026.12.07`; up to `2025.11.23` it said 3.0, as `COPYING` still does, and 3.0 allows a later version for adaptations, §4(b)) | **used** (Spanish by English): a dated release (`2026.12.07`), 2.8 MB, SHA256-pinned |
-| **the override table** (`tools/pack-builder/data/meaning_overrides.tsv`) | 82 hand-checked first meanings | written by the project, distributed with the packs under CC BY-SA | **used** (last step) |
+| **the override table** (`tools/pack-builder/data/meaning_overrides.tsv`) | 83 hand-checked first meanings | written by the project, distributed with the packs under CC BY-SA | **used** (last step) |
 | WikDict SQLite (`en-es`, `es-en`, `en-fr`, `en-pt`) | the same data, newer, both directions and French/Portuguese | CC BY-SA | not used: one unversioned URL regenerated in place, cannot be pinned. Only used to estimate fr/pt (below) |
 | kaikki.org (wiktextract) | English Wiktionary | Wiktionary's (CC BY-SA, GFDL) | not used: 1.05 GB for the Spanish file, 24 GB raw, regenerated weekly at fixed URLs |
 | **full multilingual JMdict** (`JMdict.gz`) | 68,452 Spanish glosses next to the English ones | **unclear**: the EDRDG licence covers "the Japanese and English components (the translational equivalents in other languages, e.g. German, French, Dutch, etc. are covered by separate copyright held by the compilers of that material)" | **not usable** (prototyped: 281 more Spanish glosses matched) |
@@ -280,7 +280,7 @@ translates English, so there is no base list to reorder.
 --meanings`) prints all of this, and `--tsv` writes every change. 2,383 kanji
 (JLPT N5-N1 ∪ Jōyō). The counts below are the 2026-10-20 Spanish run; the
 later N2/N1 reviews and the fr/pt decks are described above, and a fresh run
-gives the current totals (523 English and 685 Spanish first meanings, 82
+gives the current totals (523 English and 684 Spanish first meanings, 83
 override lines).
 
 - **English**: first meaning changed for 524 kanji, stored meanings for 258;
@@ -444,19 +444,21 @@ meaning would be without it; the 12 N5-N4 lines are described above):
 | 催 | es | celebrar | efectuar según los planes | FreeDict 2026.12.07 drops "celebrar" for "hold"; nothing matches and "efectuar según los planes" comes first; 催す holds an event (開催) |
 | 累 | es | apilar | compromiso | FreeDict 2026.12.07 drops "amontonar" for "accumulate"; "compromiso" (involvement) then comes first; 累 accumulates (累積, 累計) |
 | 逮 | es | detener; arrestar | perseguir | FreeDict 2026.12.07 drops "detener" for "apprehend"; "perseguir" (chase) then comes first; 逮 is arrest (逮捕) |
+| 妥 | es | amable | pacifico | KANJIDIC2 lists "amable; pacifico; tranquilo"; FreeDict 2026.12.07 puts "pacifico" first, which KANJIDIC2 spells without its accent |
 
 Of the original 27 rows, twenty put back KANJIDIC2's own first meaning where a
 step goes wrong (the English signal for 事, 意, 家, 早, 不, 転, 位, 刻, 息, 助,
 収; the Spanish matching for 図, 勉, 申, 過, 御, 構, 合, 組, 確); seven choose
 another of KANJIDIC2's meanings (中 dentro, 屋 shop, 計 medir, 機 machine, 突
 sudden, 説 explicar, 演 representar). The 12 N5-N4 lines are described above;
-the 9 N2, 15 N1 and 10 fr/pt lines are in the table, and so are the nine
+the 9 N2, 15 N1 and 10 fr/pt lines are in the table, and so are the ten
 Spanish lines of the move from FreeDict `2025.11.23` to `2026.12.07`
 (2026-12-10). That release drops some translations of common English glosses
 ("frontera" for "boundary", "norma" for "standard", "celebrar" for "hold") and
 adds others; it changes the first Spanish meaning of 2, 5, 21, 16 and 68
-N5-N1 kanji. The nine lines keep the published first meaning where the new
-one is a narrow or wrong sense (界 borde, 規 compás, 逮 perseguir); the other
+N5-N1 kanji. The ten lines keep the published first meaning where the new
+one is a narrow or wrong sense (界 borde, 規 compás, 逮 perseguir) or a typo
+in KANJIDIC2 (妥 pacifico, without its accent); the other
 changes are defensible and stay (天 cielo, 話 charla, 問 pregunta, 株
 acciones de bolsa).
 
