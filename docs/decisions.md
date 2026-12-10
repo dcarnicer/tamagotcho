@@ -4203,9 +4203,23 @@ The combined slot has less room than before (67,968 B free on 2026-11-30):
 the next features still need size work (the portal's HTML is the largest
 block of our own) or a partition rethink.
 
-**Not verified on hardware yet.** What has to be: OTA into the IDF 6.1.1
-image from devices that keep the IDF 5.5 bootloader (v0.9.0) and the IDF
-4.4 one (v0.8.0), TLS to GitHub with mbedTLS 4, a deck download and a card
-copy through the PSA hash, deep sleep and wake, and the 2026-11-30
-physical checks still open (Cardputer keypresses, PM1 button, backlight,
-IMU rotation).
+**Hardware checks (StickS3, 2026-12-10).** The `m5stack-shots` build of
+this branch boots (PM1, board detection, the LittleFS deck, the SRS; 274 KB
+of internal heap free, 5 KB more than before), runs the quiz and the menus,
+scans and opens the setup AP, joins the home network, reads the catalog over
+TLS (24 decks), downloads `n4-es` (279,756 B) through the PSA SHA-256 check
+and answers on `tamagotcho.local`. OTA was run from a manifest served by the
+computer (the portal's `fwurl` override), installing a v0.10.1 test image
+into app1 in about 15 s each time:
+
+- from the new image, under the IDF 6.1.1 bootloader;
+- from a `v0.9.0` build under v0.9.0's bootloader (IDF 5.5, byte-identical
+  to the release's);
+- from a `v0.8.0` build under v0.8.0's bootloader (IDF 4.4).
+
+Each booted, was marked valid after its 10 s and kept settings, decks and
+progress across a reset. A reset two seconds after one first boot, before
+the mark, sent the device back to the previous slot and the image was
+remembered as rolled back, as designed. Still to check by hand: the PM1
+click (sleep and wake), the backlight and the panel itself; the Cardputer
+ADV and the T-Display-S3 were not connected.
