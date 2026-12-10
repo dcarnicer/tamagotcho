@@ -7,7 +7,7 @@ license = { text = "MIT" }
 dependencies = [
     "Pillow>=13.0",
     "fonttools>=4.69",
-    "pypdf>=7.2",
+    "pypdf>=7.3.1",
 ]
 
 [project.scripts]
