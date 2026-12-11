@@ -5,10 +5,10 @@
 #include <cstdint>
 
 // RTC slow memory, kept through a deep sleep (Power.cpp): the last sleep was
-// forced by a critical battery, the UI language then, and the boot-time date
-// question was still open.
+// forced by a critical battery, the UI language then (a ui/UiLang.h index), and
+// the boot-time date question was still open.
 extern bool gSleptCritical;
-extern bool gSleepUiEs;
+extern uint8_t gSleepUiLang;
 extern bool gDatePending;
 
 namespace tgc {

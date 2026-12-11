@@ -450,6 +450,29 @@ void test_values() {
     TEST_ASSERT_EQUAL_STRING("1 ene", buf);
 }
 
+// The brightness picker's levels (ui/SettingsTree.h): a stored NVS value must
+// be one of them; a corrupt value falls back to the default, never to a level
+// that leaves the backlight dark.
+void test_brightness_levels() {
+    TEST_ASSERT_EQUAL_UINT8(32, settings::kBrightnessLevels[0]);
+    TEST_ASSERT_EQUAL_UINT8(64, settings::kBrightnessLevels[1]);
+    TEST_ASSERT_EQUAL_UINT8(128, settings::kBrightnessLevels[2]);
+    TEST_ASSERT_EQUAL_UINT8(255, settings::kBrightnessLevels[3]);
+    for (uint8_t level : settings::kBrightnessLevels)
+        TEST_ASSERT_TRUE(settings::isBrightnessLevel(level));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(0));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(1));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(2));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(31));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(33));
+    TEST_ASSERT_FALSE(settings::isBrightnessLevel(254));
+    TEST_ASSERT_EQUAL_UINT8(128, settings::brightnessOrDefault(0, 128));
+    TEST_ASSERT_EQUAL_UINT8(128, settings::brightnessOrDefault(2, 128));
+    TEST_ASSERT_EQUAL_UINT8(128, settings::brightnessOrDefault(200, 128));
+    TEST_ASSERT_EQUAL_UINT8(32, settings::brightnessOrDefault(32, 128));
+    TEST_ASSERT_EQUAL_UINT8(255, settings::brightnessOrDefault(255, 128));
+}
+
 void test_live_streak() {
     // Nothing studied yet: 0, whatever the field says.
     TEST_ASSERT_EQUAL_UINT32(0, settings::liveStreak(3, false, 10, 10));
@@ -799,6 +822,7 @@ int main(int, char**) {
     RUN_TEST(test_card_strings);
     RUN_TEST(test_learn_options_defaults);
     RUN_TEST(test_values);
+    RUN_TEST(test_brightness_levels);
     RUN_TEST(test_live_streak);
     RUN_TEST(test_layout_home);
     RUN_TEST(test_layout_stats);

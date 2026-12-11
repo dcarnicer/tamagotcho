@@ -246,7 +246,10 @@ void note(const char* title, const char* detail, uint16_t color) {
 void sessionDone() {
     netRadioOff();
     gStep = Step::Idle;
+    // The manifest read (or the join) may have blocked for a while: the note
+    // that follows gets the full idle time, not a screen already past kDimAfterMs.
     gNetActivityAt = millis();
+    gLastInputAt = gNetActivityAt;
     FwRow rows[2];
     gFwList.setCount(fwRows(rows));
     drawScreen();

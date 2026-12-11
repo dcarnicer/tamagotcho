@@ -229,6 +229,9 @@ bool dateSyncPoll() {
     const bool got = joined && gHome.fetchUtcMs(&utcMs, kNtpTimeoutMs);
     if (joined) gSwallowInput = true;  // presses made while blocked must not act now
     gDateSync = DateSync::None;
+    // NTP (blocking, up to 2 x kNtpTimeoutMs) may have outlasted the dim
+    // timeout: the status line it produced gets the full idle time to be read.
+    gLastInputAt = millis();
     if (got && applyWallClock(utcMs, gTz, false)) {
         if (updateCheckDue()) {
             startUpdateCheckFromDate();

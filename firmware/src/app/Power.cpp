@@ -21,6 +21,7 @@
 #include "board/Board.h"
 #include "platform/Storage.h"
 #include "power/BatteryGuard.h"
+#include "ui/UiLang.h"
 
 // RTC slow memory survives deep sleep but not a power cut: when the chip went to
 // sleep, by the RTC timer, so the next boot can add the slept time to the SRS
@@ -29,10 +30,11 @@ RTC_DATA_ATTR uint64_t gSleptAtUs = 0;
 RTC_DATA_ATTR uint32_t gSleepMagic = 0;
 constexpr uint32_t kSleepMagic = 0x51EE9A7Eu;
 // Set when the last sleep was forced by a critical battery, so the wake can
-// check the cell before anything else; plus the UI language of the moment, for
-// the "battery low" notice shown before a pack (and its language) is loaded.
+// check the cell before anything else; plus the UI language of the moment (a
+// ui/UiLang.h index), for the "battery low" notice shown before a pack (and
+// its language) is loaded.
 RTC_DATA_ATTR bool gSleptCritical = false;
-RTC_DATA_ATTR bool gSleepUiEs = false;
+RTC_DATA_ATTR uint8_t gSleepUiLang = 0;  // tgc::UiLang, English
 // The boot-time date question (after a power cut) was still open when the chip
 // went to sleep: the wake asks it again instead of silently dropping it.
 RTC_DATA_ATTR bool gDatePending = false;
@@ -214,7 +216,7 @@ void sleepNow(bool critical) {
         showNotice(ui().sleepTitle, keysOr(ui().sleepHint, ui().sleepHintKeys), kWhite);
     delay(critical ? kBatteryNoticeMs : kSleepNoticeMs);
     gSleptCritical = critical;
-    gSleepUiEs = gUi == &kUiEs;
+    gSleepUiLang = static_cast<uint8_t>(tgc::uiLangOf(uiLangCode()));
 #if defined(TGC_BATT_TEST)
     if (critical) battLog("critical sleep");
 #endif
