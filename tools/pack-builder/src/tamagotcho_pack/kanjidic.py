@@ -199,13 +199,26 @@ def parse_kanji_file(text: str, known: set[int] | None = None) -> tuple[list[int
 
 
 def load_new_jlpt(path: str | Path) -> dict[int, int]:
-    """Map codepoint -> new JLPT level (5..1) from davidluzgouveia/kanji-data."""
+    """Map codepoint -> new JLPT level (5..1) from davidluzgouveia/kanji-data.
+
+    A missing or null `jlpt_new` (or 0) means no level. Any other value must be
+    an integer 1..5: the card's `jlpt` byte is a level in that range
+    (docs/pack-format.md), so a bad upstream value raises ValueError naming the
+    kanji rather than being packed or silently dropped. Booleans are rejected
+    even though Python reads them as integers."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {
-        ord(k): v["jlpt_new"]
-        for k, v in data.items()
-        if len(k) == 1 and v.get("jlpt_new")
-    }
+    out: dict[int, int] = {}
+    for k, v in data.items():
+        if len(k) != 1:
+            continue
+        level = v.get("jlpt_new")
+        if level is None or level == 0:
+            continue
+        if isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= 5:
+            raise ValueError(f"{Path(path).name}: jlpt_new for {k!r} is {level!r}, "
+                             "expected an integer 1..5")
+        out[ord(k)] = level
+    return out
 
 
 def make_cards(

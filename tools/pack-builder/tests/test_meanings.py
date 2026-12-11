@@ -447,6 +447,9 @@ KD2 = """<?xml version="1.0" encoding="UTF-8"?><kanjidic2>
 </kanjidic2>"""
 
 
+NONE_EN = "乁"  # in KANJIDIC2 with a reading and no English meaning (added per test)
+
+
 @pytest.fixture
 def fake_inputs(monkeypatch, tmp_path):
     kd = tmp_path / "kanjidic2.xml"
@@ -504,6 +507,25 @@ def test_cli_meaning_order_english(fake_inputs, tmp_path, capsys):
     assert cards["私"].meanings == ["I", "me", "private"]
     assert cards["持"].meanings == ["hold", "have"]
     assert "meaning order (en): first meaning changed for 1 of 2 cards" in capsys.readouterr().out
+
+
+def test_cli_meaning_order_english_card_without_meaning(fake_inputs, tmp_path, capsys):
+    # A kanji with readings but no English meaning (a fallback-less card with an
+    # empty list) is left out of the summary instead of raising IndexError.
+    kd = tmp_path / "kanjidic2.xml"
+    entry = (f'<character><literal>{NONE_EN}</literal><codepoint><cp_value cp_type="ucs">'
+             f'{ord(NONE_EN):x}</cp_value></codepoint><misc><grade>9</grade>'
+             '<stroke_count>1</stroke_count></misc><reading_meaning><rmgroup>'
+             '<reading r_type="ja_on">ヲツ</reading></rmgroup></reading_meaning></character>\n')
+    kd.write_text(kd.read_text(encoding="utf-8").replace("</kanjidic2>", entry + "</kanjidic2>"),
+                  encoding="utf-8")
+    kanji = tmp_path / "kanji.txt"
+    kanji.write_text(f"私\n{NONE_EN}\n", encoding="utf-8")
+    with pytest.raises(_Stop):
+        cli.main(["build", "--kanji-file", str(kanji), "--lang", "en", "--meaning-order",
+                  "-o", str(tmp_path / "x.tgc")])
+    assert "meaning order (en): first meaning changed for 1 of 2 cards" in \
+        capsys.readouterr().out
 
 
 def test_cli_meaning_order_overrides(fake_inputs, tmp_path):

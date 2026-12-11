@@ -146,7 +146,9 @@ uv run pytest
   parenthesised notes), and Spanish, French or Portuguese only from the `ok`
   rows of that language's table (`data/example_glosses_<lang>.tsv`; never
   JMdict's own translated glosses). A word without a gloss is shown with its
-  reading only. The table's `skip` rows apply in every language: the next
+  reading only. The `skip` rows of the Spanish reference table
+  (`data/example_glosses_es.tsv`) and of the deck language's own table apply
+  in every language, English included: the next
   candidate is taken. The words' kanji, kana and letters join glyph set 2. It
   is meant with `--common-readings` (the readings the device asks) and cannot
   be combined with `--wanikani-token`. Without the flag the output is
@@ -299,7 +301,13 @@ compatibility while the maintainer is the only user (docs/decisions.md,
   the font metrics at `text_px`.
 - Set 3: the same readings rendered at `option_px` (`option_ascent` /
   `option_line_height`), for legible kana in reading answers. Readers must fall
-  back to set 2 when a code point is absent from set 3; `--option-px 0` omits it.
+  back to set 2 when a code point is absent from set 3; `--option-px 0` omits it
+  (no set-3 glyphs, and the set-3 metrics are 0).
+- `build_time`: the header's unix seconds. When the builder is not given one, it
+  uses `SOURCE_DATE_EPOCH` if that variable is set (an integer; a malformed
+  value is an error), else the wall clock. With `SOURCE_DATE_EPOCH` the same
+  inputs give the same bytes, so an unchanged deck keeps its SHA-256.
+  `decks.yml` sets it to the commit time.
 - String and distractor offsets in cards and the header are absolute file
   offsets, consistent with the spec's global rule.
 
