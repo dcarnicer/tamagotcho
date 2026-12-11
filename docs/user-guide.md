@@ -186,6 +186,12 @@ Restoring is refused while a deck download is running.
   URL **while the Wi-Fi screen is open** on the device (the page never installs
   firmware: that takes a hold on the device). Open it when you need it and leave it
   afterwards (it also stops by itself after 5 min without use).
+  The page does refuse requests that do not belong to it: it only answers to
+  the address it shows (its IP, or `tamagotcho.local` in home mode), which is
+  what keeps a page on the internet out of it (DNS rebinding), and a form post
+  must come from the page itself (`Origin`/`Referer`), so a site you visit
+  while the portal is open cannot delete a deck, change the Wi-Fi or restore
+  progress behind your back.
 - The home Wi-Fi password is stored on the device (NVS, **not encrypted**) and
   is never shown again, logged or sent back to a page.
 - Every catalog download is checked against the catalog's **size and SHA-256**
@@ -195,7 +201,10 @@ Restoring is refused while a deck download is running.
   Services, Amazon); see `docs/decisions.md`. A download is refused on battery
   below 6 %, and an update needs room for the old and the new copy at once.
 - An uploaded file streams straight to the filesystem (a multi-MB pack never has
-  to fit in RAM) and is kept only if it is a valid pack, with room to spare.
+  to fit in RAM) and is kept only if it is a valid pack, with room to spare. An
+  upload that stops moving, or takes more than two minutes, is refused and its
+  connection closed, so a phone that stalls mid-upload cannot keep the device
+  from its buttons (or from a deck download running at the same time).
   The URL download is **plain `http://` only** (e.g. a server on your computer).
 - The page is in English or Spanish (the device's language for those two;
   English for French and Portuguese until the page is translated); a device

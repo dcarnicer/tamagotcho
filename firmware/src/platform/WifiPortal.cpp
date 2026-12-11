@@ -3,11 +3,13 @@
 
 #include <LittleFS.h>
 #include <esp_mac.h>
+#include <sys/socket.h>
 
 #include <algorithm>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <utility>
 
 #include "platform/FsQuiet.h"
@@ -16,6 +18,7 @@
 #include "platform/NetFetch.h"
 #include "platform/Ota.h"
 #include "platform/Storage.h"
+#include "portal/PortalGuard.h"
 #include "portal/PortalLogic.h"
 #include "portal/PortalText.h"
 #include "srs/TimeZone.h"
@@ -67,9 +70,35 @@ constexpr size_t kMaxNearby = 12;
 // that only just fits; the write-time cap stays authoritative for the file.
 constexpr size_t kMultipartSlack = 4096;
 
-// Basename only, must end in ".tgc", restricted to a safe character set and a
-// short length. Anything else is rejected so the portal never writes outside
-// the decks folders and never stores a surprising filename.
+// One request body (POST /upload or POST /progress) may take this long in all,
+// and once started it must keep moving: at least kBodyMinBytesPerS on average
+// after kBodyGraceMs. A 5 MB pack fits the budget from about 40 KB/s, and a
+// phone next to the device's access point moves several hundred KB/s; the
+// 131 KB progress file needs 1 KB/s. The reason for a total budget rather than
+// the core's per-read timeout: the WebServer hands the body over in 1436-byte
+// buffers (HTTP_UPLOAD_BUFLEN) and only bounds the wait for each byte, so a
+// client that trickles a byte every 4 s never reaches a callback and keeps
+// handleClient() (buttons, screen, idle sleep, a running download) to itself for
+// as long as it likes. bodyBudgetExpired() enforces this one.
+constexpr uint32_t kBodyBudgetMs = 120000;
+constexpr uint32_t kBodyGraceMs = 10000;
+constexpr uint32_t kBodyMinBytesPerS = 8 * 1024;
+
+// Whether a body of `bytes` bytes that has taken `elapsed` ms is too slow to
+// keep serving (the rate half of the budget above).
+bool bodyIsTooSlow(uint32_t elapsed, size_t bytes) {
+    if (elapsed >= kBodyBudgetMs) return true;
+    if (elapsed <= kBodyGraceMs) return false;
+    const uint64_t want = static_cast<uint64_t>(elapsed - kBodyGraceMs) * kBodyMinBytesPerS / 1000u;
+    return static_cast<uint64_t>(bytes) < want;
+}
+
+// Basename only, and a name the deck listers show and /delete accepts
+// (storage/DeckFiles.h deckFileNameIsSafe: not hidden, no "..", a plain
+// [A-Za-z0-9._-] set). Anything else is refused, so the portal never writes
+// outside the decks folders and never stores a file the user cannot find or
+// delete again: a leading '.' would hide it from the deck list, which only
+// knows the writers' own temps.
 bool sanitizeName(const char* in, String& out) {
     if (!in) return false;
     String s(in);
@@ -77,49 +106,11 @@ bool sanitizeName(const char* in, String& out) {
     if (slash >= 0) s = s.substring(slash + 1);
     const int backslash = s.lastIndexOf('\\');
     if (backslash >= 0) s = s.substring(backslash + 1);
-    if (s.isEmpty() || s.length() > 48) return false;
-    if (s.indexOf("..") >= 0) return false;
-    if (!s.endsWith(".tgc")) return false;
-    for (size_t i = 0; i < s.length(); ++i) {
-        const char c = s[i];
-        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-        if (!ok) return false;
-    }
-    if (s.length() <= 4) return false;  // ".tgc" alone is not a name
+    // Every byte counts: a String may hold an embedded NUL, which must not
+    // smuggle a shorter name past the character check.
+    if (!tgc::deckFileNameIsSafe(std::string(s.c_str(), s.length()))) return false;
     out = s;
     return true;
-}
-
-// Splits a plain-http URL into host, port, path (no query) and a sanitised
-// deck file name. https:// is deliberately rejected (see docs/decisions.md).
-bool parseHttpUrl(const String& in, String& host, uint16_t& port, String& path, String& name) {
-    String s = in;
-    s.trim();
-    if (!s.startsWith("http://")) return false;
-    s = s.substring(7);
-    const int slash = s.indexOf('/');
-    String hostPort = slash < 0 ? s : s.substring(0, slash);
-    path = slash < 0 ? String("/") : s.substring(slash);
-    const int colon = hostPort.indexOf(':');
-    port = 80;
-    if (colon >= 0) {
-        port = static_cast<uint16_t>(hostPort.substring(colon + 1).toInt());
-        host = hostPort.substring(0, colon);
-    } else {
-        host = hostPort;
-    }
-    if (host.isEmpty() || port == 0) return false;
-    int cut = path.indexOf('?');
-    if (cut >= 0) path = path.substring(0, cut);
-    cut = path.indexOf('#');
-    if (cut >= 0) path = path.substring(0, cut);
-    const int lastSlash = path.lastIndexOf('/');
-    String base = lastSlash >= 0 ? path.substring(lastSlash + 1) : path;
-    base.trim();
-    if (base.isEmpty()) base = "download.tgc";
-    if (!base.endsWith(".tgc")) base += ".tgc";
-    return sanitizeName(base.c_str(), name);
 }
 
 String htmlEscape(const String& in) {
@@ -469,6 +460,7 @@ const char* uploadErrorText(const PortalText& t, uint8_t e) {
         case 7: return t.upCannotStore;
         case 8: return t.upAborted;
         case 9: return t.busy;
+        case 10: return t.upNoFile;
         default: return t.upAborted;
     }
 }
@@ -493,6 +485,7 @@ bool WifiPortal::begin(const Hooks& hooks) {
     }
     snprintf(ssid_, sizeof ssid_, "%s-%02X%02X", credits::kAppNameLatin, mac[4], mac[5]);
     snprintf(url_, sizeof url_, "%s", kApUrl);
+    snprintf(host_, sizeof host_, "%s", kApHost);
     // Open network: no passphrase (see the security note in the header).
     if (!WiFi.softAP(ssid_)) {
         setMsg("AP start failed");
@@ -515,6 +508,7 @@ bool WifiPortal::beginHome(const Hooks& hooks, const char* homeSsid) {
     nearby_.clear();  // no scan while joined: the form takes a typed name
     snprintf(ssid_, sizeof ssid_, "%s", homeSsid ? homeSsid : "");
     snprintf(url_, sizeof url_, "http://%s/", WiFi.localIP().toString().c_str());
+    snprintf(host_, sizeof host_, "%s", WiFi.localIP().toString().c_str());
     linkUp_ = WiFi.status() == WL_CONNECTED;
     linkCheckAt_ = millis();
     if (!startServer(hooks)) return false;
@@ -537,6 +531,14 @@ bool WifiPortal::startServer(const Hooks& hooks) {
         setMsg("no memory");
         return false;
     }
+    // The body timer (armBodyBudget()): created once and kept for the run. The
+    // portal lives as long as the firmware, so a callback can never outlive the
+    // object it is handed; end() only stops the timer.
+    if (!bodyTimer_) {
+        const esp_timer_create_args_t args = {&WifiPortal::bodyBudgetExpired, this, ESP_TIMER_TASK,
+                                              "portal-body", false};
+        if (esp_timer_create(&args, &bodyTimer_) != ESP_OK) bodyTimer_ = nullptr;
+    }
     registerRoutes();
     server_->begin();
     active_ = true;
@@ -544,6 +546,14 @@ bool WifiPortal::startServer(const Hooks& hooks) {
     notice_ = Notice::None;
     lastDlValid_ = false;
     langHint_ = "";
+    // Nothing of a previous session may answer the next request.
+    uploadSawFile_ = false;
+    uploadActive_ = false;
+    uploadWritten_ = 0;
+    uploadName_ = "";
+    progressSawFile_ = false;
+    progressActive_ = false;
+    progressWritten_ = 0;
     touch();
     setMsg("ready");
     return true;
@@ -554,9 +564,20 @@ const char* WifiPortal::mdnsUrl() const {
 }
 
 void WifiPortal::registerRoutes() {
-    // The page language follows the browser while the device has none.
-    static const char* kHeaders[] = {"Accept-Language"};
-    server_->collectHeaders(kHeaders, 1);
+    // The page language follows the browser while the device has none; the last
+    // two are the request guard's (hostHeader() is the core's own).
+    static const char* kHeaders[] = {"Accept-Language", "Origin", "Referer"};
+    server_->collectHeaders(kHeaders, 3);
+    // The guard runs for every request before any handler, so no route (and no
+    // 404) can be reached from another site or under another name: see
+    // requestAllowed() and portal/PortalGuard.h.
+    server_->addMiddleware([this](WebServer&, Middleware::Callback next) -> bool {
+        if (!requestPermitted()) {
+            sendForbidden();
+            return false;
+        }
+        return next();
+    });
     // Every request counts as activity, so the app's idle timeout does not stop
     // the portal under a phone that is still using it.
     server_->on("/", HTTP_GET, [this]() { touch(); handleRoot(); });
@@ -583,6 +604,58 @@ void WifiPortal::registerRoutes() {
     // not found" for each page load before onNotFound answers.
     server_->on("/favicon.ico", HTTP_GET, [this]() { server_->send(204); });
     server_->onNotFound([this]() { touch(); handleNotFound(); });
+}
+
+// The portal's own addresses, the ones the Host header and an Origin may name.
+size_t WifiPortal::allowedHosts(const char* out[], size_t max) const {
+    size_t n = 0;
+    if (mode_ == Mode::Setup) {
+        if (n < max) out[n++] = kApHost;
+        return n;
+    }
+    if (n < max && host_[0]) out[n++] = host_;  // the station IP
+#if TGC_PORTAL_MDNS
+    if (n < max && mdns_) out[n++] = kMdnsFqdn;
+#endif
+    return n;
+}
+
+// No back link in the 403 page: the page it would link to is refused for the
+// same reason.
+String WifiPortal::forbiddenPage() const {
+    const PortalText& t = portalText(pageLang());
+    return messagePage(t, String("<p class=\"err\">") + t.forbidden + "</p>", false);
+}
+
+void WifiPortal::sendForbidden() { server_->send(403, "text/html", forbiddenPage()); }
+
+// Every request: its Host must name the device (a page cannot reach this server
+// through DNS rebinding, and a GET is no exception), and a POST must come from
+// the portal's own page (a page the user visits cannot post a form to /delete,
+// /wifi or /progress behind their back). portal/PortalGuard.h has the rules and
+// test/test_portal their cases.
+//
+// The middleware below runs it before any handler; the upload callbacks run it
+// again, because the WebServer parses a POST body (and hands it to them) before
+// the middleware: without that, another page's upload would be stored and only
+// its answer refused.
+bool WifiPortal::requestPermitted() {
+    const char* allowed[3];
+    const size_t n = allowedHosts(allowed, 3);
+    const String host = server_ ? server_->hostHeader() : String();
+    if (!portalHostAllowed(host.c_str(), allowed, n)) {
+        Serial.printf("[wifi] refused a request for \"%s\"\n", host.c_str());
+        return false;
+    }
+    if (!server_ || server_->method() != HTTP_POST) return true;
+    const String origin = server_->hasHeader("Origin") ? server_->header("Origin") : String();
+    const String referer = server_->hasHeader("Referer") ? server_->header("Referer") : String();
+    if (!portalOriginAllowed(origin.c_str(), referer.c_str(), allowed, n)) {
+        Serial.printf("[wifi] refused a POST from \"%s\"\n",
+                      origin.length() ? origin.c_str() : referer.c_str());
+        return false;
+    }
+    return true;
 }
 
 void WifiPortal::poll() {
@@ -644,6 +717,7 @@ void WifiPortal::poll() {
 }
 
 void WifiPortal::end() {
+    disarmBodyBudget();
     if (uploadFile_) uploadFile_.close();
     if (progressFile_) progressFile_.close();
     // A temp left by an interrupted upload is of no use to anyone.
@@ -666,9 +740,12 @@ void WifiPortal::end() {
     active_ = false;
     uploadOk_ = false;
     uploadName_ = "";
+    uploadSawFile_ = false;
+    uploadActive_ = false;
+    uploadWritten_ = 0;
     progressOk_ = false;
     progressSawFile_ = false;
-    progressError_ = ProgressError::None;
+    progressActive_ = false;
     progressWritten_ = 0;
     fetchPending_ = "";
     fetchUrl_ = "";
@@ -705,7 +782,9 @@ void WifiPortal::watchLink() {
     }
     if (!up) return;
     char url[sizeof url_];
-    snprintf(url, sizeof url, "http://%s/", WiFi.localIP().toString().c_str());
+    const String ip = WiFi.localIP().toString();
+    snprintf(host_, sizeof host_, "%s", ip.c_str());
+    snprintf(url, sizeof url, "http://%s/", ip.c_str());
     if (std::strcmp(url, url_) != 0) {
         snprintf(url_, sizeof url_, "%s", url);
         dirty_ = true;
@@ -1820,34 +1899,139 @@ void WifiPortal::scanNearby() {
 
 // --- upload ----------------------------------------------------------------
 
+// Answers the request in flight with `status` and `body` and closes its
+// connection. Called from inside an upload callback: the WebServer wants to go
+// on reading the multipart body to its boundary, and a body it does not store
+// (refused, oversized, too slow) must not keep the device from its screen,
+// buttons and idle timeout. The page goes out first and what the client already
+// sent is drained, because closing a socket with unread input resets it and the
+// page would never arrive.
+void WifiPortal::refuseRequest(int status, const String& body) {
+    if (!server_) return;
+    NetworkClient& client = server_->client();
+    // Written straight to the connection rather than through WebServer::send():
+    // this runs inside the core's body parse, before it resets its response
+    // state, so send() would reuse the previous request's headers.
+    char head[192];
+    const int n = snprintf(head, sizeof head,
+                           "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\n"
+                           "Content-Length: %u\r\nConnection: close\r\n\r\n",
+                           status, WebServer::responseCodeToString(status).c_str(),
+                           static_cast<unsigned>(body.length()));
+    if (n > 0)
+        client.write(reinterpret_cast<const uint8_t*>(head), static_cast<size_t>(n));
+    client.write(reinterpret_cast<const uint8_t*>(body.c_str()), body.length());
+    uint8_t buf[64];
+    size_t drained = 0;
+    uint32_t lastData = millis();
+    while (drained < 8192 && millis() - lastData < 50) {
+        const int available = client.available();
+        if (available <= 0) {
+            delay(1);
+            continue;
+        }
+        const size_t want = static_cast<size_t>(available) < sizeof buf
+                                ? static_cast<size_t>(available)
+                                : sizeof buf;
+        const int got = client.read(buf, want);
+        if (got <= 0) break;
+        drained += static_cast<size_t>(got);
+        lastData = millis();
+    }
+    client.stop();
+}
+
+// The wall-clock budget of the body that starts now: its socket is shut down
+// when it runs out. shutdown() and not stop(): the server task still owns the
+// descriptor and is blocked reading it, so closing it here would free a socket
+// under its reader; shutting it down makes that read see EOF, and the server
+// closes it as usual.
+void WifiPortal::armBodyBudget() {
+    if (!bodyTimer_ || !server_) return;
+    portENTER_CRITICAL(&bodyMux_);
+    bodyFd_ = server_->client().fd();
+    portEXIT_CRITICAL(&bodyMux_);
+    esp_timer_stop(bodyTimer_);  // one body at a time; no-op when idle
+    if (esp_timer_start_once(bodyTimer_, static_cast<uint64_t>(kBodyBudgetMs) * 1000u) != ESP_OK)
+        Serial.printf("[wifi] no body timer: the upload budget is not enforced\n");
+}
+
+void WifiPortal::disarmBodyBudget() {
+    if (bodyTimer_) esp_timer_stop(bodyTimer_);
+    portENTER_CRITICAL(&bodyMux_);
+    bodyFd_ = -1;
+    portEXIT_CRITICAL(&bodyMux_);
+}
+
+// Runs in the esp_timer task when the body budget is spent (see kBodyBudgetMs).
+// It takes the socket and clears it under bodyMux_, so the server task can
+// disarm at any moment: whichever of the two takes it, only one shuts down a
+// socket that is still open (the timer is only armed while the server task is
+// inside this request's body).
+void WifiPortal::bodyBudgetExpired(void* arg) {
+    auto* self = static_cast<WifiPortal*>(arg);
+    portENTER_CRITICAL(&self->bodyMux_);
+    const int fd = self->bodyFd_;
+    self->bodyFd_ = -1;
+    portEXIT_CRITICAL(&self->bodyMux_);
+    if (fd >= 0) ::shutdown(fd, SHUT_RDWR);
+}
+
 // Aborts the upload in flight. Only the temp file is removed: the destination
 // pack is never touched before the final, validated rename, so a dropped
 // connection, a size cap hit or a 0-byte body always leaves the old pack usable.
 void WifiPortal::abortUpload(UploadError why) {
     if (uploadFile_) uploadFile_.close();
     storage::removeIfExists(storage::deckPathFor(uploadPlace_, kUploadTmpName));
+    disarmBodyBudget();
+    if (!uploadActive_) return;  // a second abort, or one after the deck was stored
+    uploadActive_ = false;
     uploadOk_ = false;
-    uploadError_ = why;
+    uploadSawFile_ = false;
     Serial.printf("[wifi] upload failed %s: error %u\n", uploadName_.c_str(), (unsigned)why);
+    if (!server_ || !server_->client().connected()) return;  // the client is gone
+    const PortalText& t = portalText(pageLang());
+    String b = "<p class=\"err\">";
+    b += t.uploadRejected;
+    b += " ";
+    b += uploadErrorText(t, static_cast<uint8_t>(why));
+    b += "</p>";
+    const int status = why == UploadError::TooLarge || why == UploadError::NoSpace ? 413
+                       : why == UploadError::Busy                               ? 503
+                       : why == UploadError::CannotCreate || why == UploadError::WriteFailed ||
+                                 why == UploadError::CannotStore
+                           ? 500
+                           : 400;
+    refuseRequest(status, messagePage(t, b, true));
 }
 
 void WifiPortal::handleUploadChunk() {
     HTTPUpload& up = server_->upload();
     switch (up.status) {
         case UPLOAD_FILE_START: {
+            uploadSawFile_ = true;
+            uploadActive_ = true;
             uploadWritten_ = 0;
             uploadOk_ = false;
-            uploadError_ = UploadError::None;
             uploadName_ = "";
-            // One writer at a time: a download is storing a deck. (The server
-            // still reads the body; it is just not stored.)
+            uploadStartedAt_ = millis();
+            // Another page's post: the body is already being read here, so the
+            // guard answers it before a single byte is stored.
+            if (!requestPermitted()) {
+                uploadActive_ = false;
+                uploadSawFile_ = false;
+                refuseRequest(403, forbiddenPage());
+                return;
+            }
+            // One writer at a time: a download is storing a deck. Refused, and
+            // the connection goes: the body is not worth reading.
             if (anyDownload()) {
-                uploadError_ = UploadError::Busy;
+                abortUpload(UploadError::Busy);
                 return;
             }
             String name;
             if (!sanitizeName(up.filename.c_str(), name)) {
-                uploadError_ = UploadError::BadName;
+                abortUpload(UploadError::BadName);
                 return;
             }
             // To the card while one is mounted, else LittleFS (docs/microsd.md
@@ -1864,11 +2048,11 @@ void WifiPortal::handleUploadChunk() {
             const int declared = server_->clientContentLength();
             const size_t bodyLen = declared > 0 ? static_cast<size_t>(declared) : 0;
             if (bodyLen > kMaxPackBytes + kMultipartSlack) {
-                uploadError_ = UploadError::TooLarge;
+                abortUpload(UploadError::TooLarge);
                 return;
             }
             if (bodyLen && bodyLen + reserve > freeB) {
-                uploadError_ = UploadError::NoSpace;
+                abortUpload(UploadError::NoSpace);
                 return;
             }
             storage::makeDecksDir(uploadPlace_);
@@ -1876,10 +2060,11 @@ void WifiPortal::handleUploadChunk() {
             uploadFree_ = freeB > reserve ? freeB - reserve : 0;
             uploadFile_ = storage::openFile(tmp, "w");
             if (!uploadFile_) {
-                uploadError_ = UploadError::CannotCreate;
+                abortUpload(UploadError::CannotCreate);
                 return;
             }
             uploadOk_ = true;
+            armBodyBudget();
             break;
         }
         case UPLOAD_FILE_WRITE: {
@@ -1887,6 +2072,10 @@ void WifiPortal::handleUploadChunk() {
             const size_t n = up.currentSize;
             if (uploadWritten_ + n > uploadFree_ || uploadWritten_ + n > kMaxPackBytes) {
                 abortUpload(UploadError::NoSpace);
+                break;
+            }
+            if (bodyIsTooSlow(millis() - uploadStartedAt_, uploadWritten_ + n)) {
+                abortUpload(UploadError::Aborted);
                 break;
             }
             const size_t w = uploadFile_.write(up.buf, n);
@@ -1898,15 +2087,17 @@ void WifiPortal::handleUploadChunk() {
             if (!uploadOk_) break;
             uploadFile_.close();
             uploadOk_ = false;
+            // The body is in: whatever the next steps say, the timer's job here
+            // is done (a shutdown from it could still cut the response short).
+            disarmBodyBudget();
             // Probe the temp, then swap it in. The destination is removed only
             // now, after the body is known-good, so a rejected upload leaves the
             // existing pack intact.
             const String tmp = storage::deckPathFor(uploadPlace_, kUploadTmpName);
             if (uploadWritten_ < 4 || !validatePackFile(tmp)) {
-                storage::removeIfExists(tmp);
-                uploadError_ = UploadError::Invalid;
                 Serial.printf("[wifi] upload rejected %s (%u bytes)\n", uploadName_.c_str(),
                               (unsigned)uploadWritten_);
+                abortUpload(UploadError::Invalid);  // removes the temp, answers
                 break;
             }
             // Replacing the loaded deck (in either place): the app closes its
@@ -1916,14 +2107,14 @@ void WifiPortal::handleUploadChunk() {
             const bool closed = hooks_.onBeforeReplace && hooks_.onBeforeReplace(dst.c_str());
             const bool hadDst = storage::removeIfExists(dst);
             if (!storage::renameFile(tmp, dst)) {
-                storage::removeIfExists(tmp);
-                uploadError_ = UploadError::CannotStore;
                 Serial.printf("[wifi] upload rename failed %s\n", uploadName_.c_str());
+                abortUpload(UploadError::CannotStore);  // removes the temp, answers
                 // The old pack is gone, or the app closed it: let it rescan
                 // rather than keep a reader on a missing file or no deck.
                 if ((hadDst || closed) && hooks_.onPacksChanged) hooks_.onPacksChanged();
                 break;
             }
+            uploadActive_ = false;
             // The new copy is the one to list: the other place's goes.
             storage::removeOtherCopy(dst);
             ++uploaded_;
@@ -1944,13 +2135,23 @@ void WifiPortal::handleUploadChunk() {
 // The result as a page of its own rather than a redirect: on the boot-time
 // screen in setup mode a good upload sends the device into the quiz and stops
 // the portal right after this response, so a follow-up GET would find nothing.
+// A refused or aborted upload never gets here: abortUpload() answered it and
+// closed the connection, so this is either a stored deck or a POST with no file
+// part at all (a stray form, a script).
 void WifiPortal::handleUploadDone() {
     const PortalText& t = portalText(pageLang());
-    if (uploadError_ != UploadError::None) {
+    const bool sawFile = uploadSawFile_;
+    uploadSawFile_ = false;
+    uploadActive_ = false;
+    uploadOk_ = false;
+    uploadWritten_ = 0;
+    uploadName_ = "";
+    disarmBodyBudget();
+    if (!sawFile) {
         String b = "<p class=\"err\">";
         b += t.uploadRejected;
         b += " ";
-        b += uploadErrorText(t, static_cast<uint8_t>(uploadError_));
+        b += t.upNoFile;
         b += "</p>";
         server_->send(400, "text/html", messagePage(t, b, true));
         return;
@@ -1985,14 +2186,44 @@ void WifiPortal::handleProgressDownload() {
     f.close();
 }
 
-// A restore upload failed: only the temp goes, never the live state file.
+// A restore upload failed: only the temp goes, never the live state file. The
+// request's page is sent here and its connection closed, as abortUpload() does:
+// the core would otherwise keep reading the body to a boundary (see
+// kBodyBudgetMs).
 void WifiPortal::abortProgress(ProgressError why) {
     if (progressFile_) progressFile_.close();
     fsRemoveIfExists(kProgressTmp);
+    disarmBodyBudget();
     progressOk_ = false;
-    progressSawFile_ = false;  // the connection is gone: the next POST starts clean
-    if (progressError_ == ProgressError::None) progressError_ = why;
+    progressSawFile_ = false;  // the next POST starts clean
     Serial.printf("[wifi] progress restore failed: error %u\n", (unsigned)why);
+    if (!progressActive_) return;  // a second abort, or one after the restore
+    progressActive_ = false;
+    if (!server_ || !server_->client().connected()) return;
+    setMsg(why == ProgressError::Busy ? "busy: progress not restored" : "progress not restored");
+    const PortalText& t = portalText(pageLang());
+    int status = 400;
+    const char* text = t.progressBad;
+    switch (why) {
+        case ProgressError::Busy:
+            status = 503;
+            text = t.busy;
+            break;
+        case ProgressError::TooLarge:
+        case ProgressError::NoSpace:
+            status = 413;
+            text = t.progressFailed;
+            break;
+        case ProgressError::CannotCreate:
+        case ProgressError::WriteFailed:
+        case ProgressError::CannotStore:
+            status = 500;
+            text = t.progressFailed;
+            break;
+        default:
+            break;  // BadField, Invalid, Aborted
+    }
+    refuseRequest(status, messagePage(t, String("<p class=\"err\">") + text + "</p>", true));
 }
 
 // POST /progress, multipart field "progress": stream the body to kProgressTmp,
@@ -2005,20 +2236,28 @@ void WifiPortal::handleProgressChunk() {
         case UPLOAD_FILE_START: {
             if (progressSawFile_) break;  // one file per form
             progressSawFile_ = true;
+            progressActive_ = true;
             progressWritten_ = 0;
             progressOk_ = false;
-            progressError_ = ProgressError::None;
+            progressStartedAt_ = millis();
+            // Another page's post: no byte of it may reach the state file.
+            if (!requestPermitted()) {
+                progressActive_ = false;
+                progressSawFile_ = false;
+                refuseRequest(403, forbiddenPage());
+                break;
+            }
             // A deck download owns the radio and the decks; a restore must wait.
             if (anyDownload() || leave_ != Leave::None) {
-                progressError_ = ProgressError::Busy;
+                abortProgress(ProgressError::Busy);
                 break;
             }
             if (!hooks_.onRestoreProgress) {
-                progressError_ = ProgressError::CannotStore;
+                abortProgress(ProgressError::CannotStore);
                 break;
             }
             if (up.name != "progress") {
-                progressError_ = ProgressError::BadField;
+                abortProgress(ProgressError::BadField);
                 break;
             }
             // Discard a temp left by an earlier run before measuring the space.
@@ -2026,24 +2265,25 @@ void WifiPortal::handleProgressChunk() {
             const int declared = server_->clientContentLength();
             const size_t bodyLen = declared > 0 ? static_cast<size_t>(declared) : 0;
             if (bodyLen > kProgressMaxBytes + kMultipartSlack) {
-                progressError_ = ProgressError::TooLarge;
+                abortProgress(ProgressError::TooLarge);
                 break;
             }
             const size_t total = LittleFS.totalBytes();
             const size_t used = LittleFS.usedBytes();
             const size_t freeB = total > used ? total - used : 0;
             if (bodyLen && bodyLen + kFsReserveBytes > freeB) {
-                progressError_ = ProgressError::NoSpace;
+                abortProgress(ProgressError::NoSpace);
                 break;
             }
             LittleFS.mkdir(FsSrsFile::kDir);
             progressFree_ = freeB;
             progressFile_ = LittleFS.open(kProgressTmp, "w");
             if (!progressFile_) {
-                progressError_ = ProgressError::CannotCreate;
+                abortProgress(ProgressError::CannotCreate);
                 break;
             }
             progressOk_ = true;
+            armBodyBudget();
             break;
         }
         case UPLOAD_FILE_WRITE: {
@@ -2057,6 +2297,10 @@ void WifiPortal::handleProgressChunk() {
                 abortProgress(ProgressError::NoSpace);
                 break;
             }
+            if (bodyIsTooSlow(millis() - progressStartedAt_, progressWritten_ + n)) {
+                abortProgress(ProgressError::Aborted);
+                break;
+            }
             const size_t w = progressFile_.write(up.buf, n);
             progressWritten_ += w;
             if (w != n) abortProgress(ProgressError::WriteFailed);
@@ -2066,20 +2310,20 @@ void WifiPortal::handleProgressChunk() {
             if (!progressOk_) break;
             progressFile_.close();
             progressOk_ = false;
+            disarmBodyBudget();
             if (progressWritten_ < kSrsMinFileSize || progressWritten_ > kProgressMaxBytes ||
                 !validateProgressFile(kProgressTmp)) {
-                fsRemoveIfExists(kProgressTmp);
-                progressError_ = ProgressError::Invalid;
                 Serial.printf("[wifi] progress rejected (%u bytes)\n",
                               (unsigned)progressWritten_);
+                abortProgress(ProgressError::Invalid);  // removes the temp, answers
                 break;
             }
             if (!hooks_.onRestoreProgress(kProgressTmp)) {
-                fsRemoveIfExists(kProgressTmp);
-                progressError_ = ProgressError::CannotStore;
                 Serial.printf("[wifi] progress restore refused by the app\n");
+                abortProgress(ProgressError::CannotStore);
                 break;
             }
+            progressActive_ = false;
             Serial.printf("[wifi] progress restored from %u bytes\n", (unsigned)progressWritten_);
             break;
         }
@@ -2092,36 +2336,24 @@ void WifiPortal::handleProgressChunk() {
 }
 
 // The result goes to Advanced, where the forms are; the next page load also
-// posts the browser's clock, which re-aligns the restored day index.
+// posts the browser's clock, which re-aligns the restored day index. A failed
+// restore never gets here: abortProgress() answered it and closed the
+// connection. What is left is a restored file, or a POST with no file part.
 void WifiPortal::handleProgressDone() {
-    ProgressError e = progressError_;
-    if (e == ProgressError::None && !progressSawFile_) e = ProgressError::BadField;
+    const bool sawFile = progressSawFile_;
     if (progressFile_) progressFile_.close();
     progressOk_ = false;
-    progressError_ = ProgressError::None;
     progressSawFile_ = false;
+    progressActive_ = false;
     progressWritten_ = 0;
-    switch (e) {
-        case ProgressError::None:
-            setMsg("progress restored");
-            redirect("/#adv", Notice::ProgressRestored);
-            return;
-        case ProgressError::Busy:
-            setMsg("busy: progress not restored");
-            redirect("/#adv", Notice::Busy);
-            return;
-        case ProgressError::BadField:
-        case ProgressError::TooLarge:
-        case ProgressError::Invalid:
-        case ProgressError::Aborted:
-            setMsg("progress not restored");
-            redirect("/#adv", Notice::ProgressBad);
-            return;
-        default:
-            setMsg("progress not restored");
-            redirect("/#adv", Notice::ProgressFailed);
-            return;
+    disarmBodyBudget();
+    if (sawFile) {
+        setMsg("progress restored");
+        redirect("/#adv", Notice::ProgressRestored);
+        return;
     }
+    setMsg("progress not restored");
+    redirect("/#adv", Notice::ProgressBad);
 }
 
 // --- URL download ----------------------------------------------------------
@@ -2132,23 +2364,22 @@ void WifiPortal::handleFetchRequest() {
         return;
     }
     String url = server_->arg("url");
-    url.trim();
-    String host, path, name;
-    uint16_t port = 0;
-    if (url.length() == 0 || url.length() > 256 || !url.startsWith("http://") ||
-        !parseHttpUrl(url, host, port, path, name)) {
+    url.trim();  // a phone keyboard's trailing space, as for the network name
+    PortalUrl parsed;
+    if (url.length() == 0 || url.length() > 256 ||
+        !parsePortalUrl(std::string(url.c_str(), url.length()), &parsed)) {
         redirect("/#adv", Notice::UrlBad);
         return;
     }
     fetchPending_ = url;
     setMsg("downloading...");
-    redirect("/#yours", Notice::UrlStarted, storage::deckPathFor(storage::writePlace(), name));
+    redirect("/#yours", Notice::UrlStarted,
+             storage::deckPathFor(storage::writePlace(), String(parsed.name.c_str())));
 }
 
 bool WifiPortal::doFetch(const String& url) {
-    String host, path, name;
-    uint16_t port = 0;
-    if (!parseHttpUrl(url, host, port, path, name)) {
+    PortalUrl parsed;
+    if (!parsePortalUrl(std::string(url.c_str(), url.length()), &parsed)) {
         setMsg("bad URL");
         return false;
     }
@@ -2157,7 +2388,7 @@ bool WifiPortal::doFetch(const String& url) {
     // then renamed over it.
     PackFetchRequest req;
     req.url = url;
-    req.fileName = name;
+    req.fileName = String(parsed.name.c_str());
     req.maxBytes = kMaxPackBytes;
     req.idleTimeoutMs = kFetchIdleMs;
     req.totalTimeoutMs = kFetchTotalMs;
@@ -2165,7 +2396,7 @@ bool WifiPortal::doFetch(const String& url) {
     // does. The download has no progress callback, so nothing on the device
     // draws from the closed deck before the rescan below reopens it.
     const DeckPlace place = storage::writePlace();
-    const String dst = storage::deckPathFor(place, name);
+    const String dst = storage::deckPathFor(place, String(parsed.name.c_str()));
     const bool closed = hooks_.onBeforeReplace && hooks_.onBeforeReplace(dst.c_str());
     const FetchResult r = fetchPackFile(req, place);
     // The decks changed (on success, or a failed rename after the old pack was
@@ -2174,8 +2405,8 @@ bool WifiPortal::doFetch(const String& url) {
     if ((r.packsChanged || closed) && hooks_.onPacksChanged) hooks_.onPacksChanged();
     switch (r.status) {
         case FetchStatus::Ok:
-            setMsg("downloaded %s (%u KB)", name.c_str(), (unsigned)(r.bytes / 1024));
-            Serial.printf("[wifi] fetch ok %s %u bytes\n", name.c_str(), (unsigned)r.bytes);
+            setMsg("downloaded %s (%u KB)", parsed.name.c_str(), (unsigned)(r.bytes / 1024));
+            Serial.printf("[wifi] fetch ok %s %u bytes\n", parsed.name.c_str(), (unsigned)r.bytes);
             return true;
         case FetchStatus::RenameFailed:
             setMsg("rename failed");
@@ -2192,7 +2423,7 @@ bool WifiPortal::doFetch(const String& url) {
             if (r.status == FetchStatus::BadUrl)
                 setMsg("bad URL");
             else if (r.status == FetchStatus::NoSpace && r.httpCode == 0)
-                setMsg("no space for %s", name.c_str());
+                setMsg("no space for %s", parsed.name.c_str());
             else if (r.status == FetchStatus::NoSpace)
                 setMsg("no space");
             else if (r.status == FetchStatus::TooLarge)

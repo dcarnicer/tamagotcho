@@ -124,6 +124,7 @@ PortalText makeSpanish() {
     t.upInvalid = "no es un mazo .tgc válido (descartado)";
     t.upCannotStore = "no se puede guardar el mazo";
     t.upAborted = "subida interrumpida";
+    t.upNoFile = "no se envió ningún archivo";
     t.progressTitle = "Copia del progreso";
     t.progressDownloadButton = "Descargar el progreso";
     t.progressRestoreButton = "Restaurar progreso";
@@ -227,6 +228,7 @@ PortalText makeSpanish() {
 
     t.back = "Volver";
     t.notFound = "No encontrado.";
+    t.forbidden = "No viene de la página de este dispositivo: abre la dirección que muestra el dispositivo.";
     t.noHomeSaved = "Aún no hay Wi-Fi de casa guardada: guarda antes tu red en la página.";
     t.leaveGetDecksTitle = "Descargando mazos por tu Wi-Fi de casa";
     t.leaveGetDecksFmt =
