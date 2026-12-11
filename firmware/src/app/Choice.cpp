@@ -251,10 +251,8 @@ void openChoice(Choice which) {
     }
     gChoiceCount = 4;
     if (which == Choice::Brightness) {
-        gChoiceValues[0] = 32;
-        gChoiceValues[1] = 64;
-        gChoiceValues[2] = 128;
-        gChoiceValues[3] = 255;
+        for (int i = 0; i < gChoiceCount; ++i)
+            gChoiceValues[i] = tgc::settings::kBrightnessLevels[i];
         for (int i = 0; i < gChoiceCount; ++i)
             if (gChoiceValues[i] == gBrightness) saved = i;
     } else if (which == Choice::NewPerDay) {

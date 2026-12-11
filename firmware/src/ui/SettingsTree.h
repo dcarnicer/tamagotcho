@@ -154,6 +154,23 @@ inline void formatSeconds(uint32_t ms, const char* point, char* out, size_t n) {
         snprintf(out, n, "%u%s%u s", tenths / 10u, point ? point : ".", tenths % 10u);
 }
 
+// The brightness picker's levels (Device › Brightness), 32..255: the stored
+// NVS `bri` must be one of them. Anything else (a corrupt store) falls back to
+// `fallback` (kBrightnessDefault), never to 0-2 where the backlight would stay
+// off on every boot; the dimmest level is a deliberate choice, not a safe
+// repair for an unreadable value.
+inline constexpr uint8_t kBrightnessLevels[] = {32, 64, 128, 255};
+
+constexpr bool isBrightnessLevel(uint8_t v) {
+    for (uint8_t level : kBrightnessLevels)
+        if (level == v) return true;
+    return false;
+}
+
+constexpr uint8_t brightnessOrDefault(uint8_t v, uint8_t fallback) {
+    return isBrightnessLevel(v) ? v : fallback;
+}
+
 // "18 Oct": the day of the month and the month's short name.
 inline void formatDayMonth(unsigned day, const char* month, char* out, size_t n) {
     snprintf(out, n, "%u %s", day, month ? month : "");

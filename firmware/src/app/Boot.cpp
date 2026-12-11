@@ -235,7 +235,8 @@ void boot() {
     // Absent (never chosen) is not Auto: it may ask for the language below.
     const bool uiPrefStored = gPrefs.isKey("ui");
     gUiLangPref = gPrefs.getInt("ui", tgc::kUiLangAuto);
-    gBrightness = gPrefs.getUChar("bri", gBrightness);
+    gBrightness = tgc::settings::brightnessOrDefault(gPrefs.getUChar("bri", gBrightness),
+                                                     kBrightnessDefault);
 #if defined(TGC_BATT_TEST)
     gBrightness = 255;  // full backlight: drain the cell in a reasonable time
 #endif
