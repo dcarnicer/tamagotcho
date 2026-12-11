@@ -164,8 +164,9 @@ upload.
 **Restore** in the same section reads a file downloaded from Tamagotcho and
 replaces the progress of **all decks**; it asks first. The file is checked
 before anything changes, and the result appears under Advanced. The device
-keeps the progress it replaced as `/state/srs.before-restore.bin` (only the
-latest one). After the restore the page reloads and sends the browser's clock
+keeps the progress it replaced as `/state/srs.before-restore.bin`: the
+progress from before the first restore since the device started, so a second
+restore does not replace it (the next restore after a restart does). After the restore the page reloads and sends the browser's clock
 again, so the restored day index is aligned with today's date and time zone.
 Restoring is refused while a deck download is running.
 

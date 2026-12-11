@@ -4235,3 +4235,82 @@ across it). Still to check by hand: the StickS3's PM1 click, backlight and
 panel, and real Cardputer keypresses; the T-Display-S3 was not connected,
 so its Arduino 4 image is released untested on a board (it has the same
 rollback protection).
+
+## 2026-12-11 – Adversarial review: the first fixes
+
+An adversarial review of the whole repository (firmware, pack builder,
+workflows) listed 54 findings. These fixes come from it, one branch each,
+merged on `integration/review-2026-12-11`; the ones waiting for a product
+decision are listed at the end.
+
+- **Progress never loads empty while a good copy exists.**
+  `SrsStore::begin()` loads `srs.bak` when `srs.bin` is missing *or fails
+  its checks* (CRC, size, order), not only when it cannot be read. A save
+  after a backup load removes the damaged `srs.bin` instead of renaming it
+  over the good backup, and the boot writes the loaded state back at once,
+  so `GET /progress` and the card's copy serve a good file (docs/srs.md §4).
+- **Saves are refused, never faked.** Every flush point goes through
+  `app/SrsSave`'s `saveProgress()`: a failed write keeps the answers
+  pending and the loop retries after 120 s. A flush point writes only when
+  an answer is pending or the file on disk is the store's own (it loaded,
+  or a save succeeded since), so a setting changed on a damaged or
+  newer-version file stays in memory. The microSD card's
+  `/tamagotcho/progress.bin` follows the same trust rule. A persistent
+  failure is only logged (an on-screen notice would need four new strings).
+- **Deleting a deck forgets nothing when another deck cannot be read** (or
+  the card is Removed or Unreadable): the file is still deleted. **A second
+  restore in one boot keeps the first safety copy**
+  (`srs.before-restore.bin`); what it displaces waits in
+  `srs.undo-restore.bin` until the new state has loaded.
+- **The session.** When the 200-item queue runs out with cards still due,
+  the queue is rebuilt once (no extra new cards); Done shows only if it is
+  empty too. "Hard after: Off" (`slow_ms` 0xFFFF, `kSlowMsOff`) really
+  turns Hard off. One answer adds at most 60 s to the time on questions. A
+  card that cannot be asked in any mode gets no intro. The queue remembers
+  its build day and is rebuilt when the day rolls over while the device is
+  awake.
+- **Device.** The idle timer restarts when a blocking network step ends and
+  when the boot hands over its first screen. The erase-filesystem prompt
+  needs the button seen up before a hold counts. An NVS brightness outside
+  the picker's levels falls back to the default. The critical-battery wake
+  keeps the UI language (a `UiLang` index in RTC memory). The Cardputer's
+  key queue always delivers its all-keys-up marker on overflow. The intro
+  guard uses signed time differences.
+- **Deck names compare without regard to ASCII case** everywhere
+  (`storage::deckNameEquals()`): FAT ignores case, so `N5-en.tgc` and
+  `n5-en.tgc` are one file on the card; a catalog listing both keeps the
+  first. A deck that fails to open while none is open returns to the deck
+  list with "Cannot open the deck" instead of a stale quiz.
+- **Firmware versions have no leading zeros** (`v0.08.0` refuses the
+  manifest), and the rolled-back version is compared as a version, so no
+  spelling of it is offered again.
+- **Packs: limits for hostile input** (docs/pack-format.md, spec first,
+  builder fails loudly on each): glyphs at most twice their set's px; a
+  glyph with pixels has `data_off >= glyph_data_off` in both encodings;
+  `stroke_count <= 255`; stroke blocks in card order and not overlapping
+  (each is read once at open); pool strings at most 1024 bytes (a streamed
+  reader cuts longer ones on a UTF-8 boundary); overlong UTF-8 decodes to
+  U+FFFD. All 24 `decks-v3` packs open under the new rules. With PSRAM the
+  glyph table keeps every glyph up to 2 MB (a whole Jōyō deck is 1.5 MB),
+  then empties and fills again; the 96-slot LRU stays for boards without
+  PSRAM, whose quiz screen it already fits.
+- **Pack builder.** Example-word `skip` rows apply to every deck language,
+  English included. `build_time` comes from `SOURCE_DATE_EPOCH`; `decks.yml`
+  sets it to the last commit touching `tools/pack-builder`, so a rerun after
+  unrelated commits gives byte-identical decks and devices are not offered
+  every deck as an update (the first run after this change still changes
+  them all). A `jlpt_new` outside 1..5 fails the build. `--option-px 0`
+  builds a pack without set 3. `--meaning-order --lang en` no longer fails
+  on a kanji without an English meaning.
+- **Release workflow.** A manual run is a dry run unless its `publish`
+  input is on; the manifest and app slot check run either way (their own
+  job). An existing tag is built from `refs/tags/<tag>`, a new one is
+  created at the run's commit (`--target`), and runs are serialised per
+  tag. The install-page workflow accepts only `vX.Y.Z`, passes it to shell
+  steps through `env:`, and `render.py` HTML-escapes it.
+
+Waiting for a decision (not changed): how far a clock sync may move the SRS
+day; a password on the setup AP; the `/fwurl` manifest override; pinning
+actions and data sources by hash; certificate validity dates; sleep time
+across a reset during deep sleep (the RTC counter survives a USB-JTAG
+reset).

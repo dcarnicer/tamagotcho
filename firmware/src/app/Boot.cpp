@@ -24,6 +24,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/Wifi.h"
 #include "board/Board.h"
@@ -321,6 +322,7 @@ void boot() {
     // deck there is no date question to come before it.
     if (gPacks.empty()) {
         gSrsLoaded = gSrs.begin(gSrsIo);
+        if (gSrs.loadedFromBackup()) saveProgress(millis());  // a good srs.bin again
         gBootDay = gSrs.today();
         gSrs.beginSession();
         applySleepTime();
@@ -362,6 +364,9 @@ void boot() {
 
     const bool srsLoaded = gSrs.begin(gSrsIo);
     gSrsLoaded = srsLoaded;
+    // State from srs.bak (srs.bin missing or damaged): write it back at once,
+    // so the portal's GET /progress and the card's copy serve a good file.
+    if (gSrs.loadedFromBackup()) saveProgress(millis());
     gBootDay = gSrs.today();  // the persisted day, before any slept time is added
     gSrs.beginSession();
     applySleepTime();

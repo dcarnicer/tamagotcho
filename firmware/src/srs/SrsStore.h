@@ -418,7 +418,7 @@ private:
     uint32_t lastTickMs_ = 0;
     bool loadedFromBackup_ = false;
 
-    TzRule tz_;                         // not part of the file, kept by reset()
+    TzRule tz_;                          // not part of the file, kept by reset()
     mutable int32_t lenCacheDay_ = -1;   // epoch day dayLengthMs() last computed
     mutable uint32_t lenCacheMs_ = kSrsMsPerDay;
 };
