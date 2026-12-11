@@ -56,8 +56,9 @@ bool portalOriginAllowed(const char* origin, const char* referer, const char* co
     size_t n = 0;
     while (h[n] && h[n] != '/' && h[n] != '?' && h[n] != '#') ++n;
     if (n == 0 || std::memchr(h, '@', n) != nullptr) return false;  // no host, or userinfo
-    const std::string host(h, n);
-    return portalHostAllowed(host.c_str(), allowed, count);
+    for (size_t i = 0; i < count; ++i)
+        if (hostMatches(h, n, allowed[i])) return true;
+    return false;
 }
 
 bool parsePortalUrl(const std::string& url, PortalUrl* out) {
