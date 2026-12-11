@@ -509,6 +509,16 @@ def test_cli_build_example_words_french(word_inputs, tmp_path, capsys):
     assert "glosses for 6 of 6" in out and "glosses_fr.tsv" in out
 
 
+def test_cli_build_example_words_english_skips_reviewed_rows(word_inputs, tmp_path):
+    # The Spanish table's skip row (火曜日) is not an example in an English deck
+    # either: the skip rows apply in every language (docs/example-words.md).
+    with pytest.raises(_Stop):
+        cli.main(["build", "--jlpt", "5", "--lang", "en", "--common-readings", "--example-words",
+                  "-o", str(tmp_path / "x.tgc")])
+    words = [w for ws in word_inputs["seen"]["words"] for w in ws]
+    assert words and "火曜日" not in [w.text for w in words]
+
+
 def test_cli_build_example_words_english_has_no_table(word_inputs, tmp_path, capsys):
     with pytest.raises(_Stop):
         cli.main(["build", "--jlpt", "5", "--lang", "en", "--common-readings", "--example-words",
