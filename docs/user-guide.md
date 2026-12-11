@@ -578,6 +578,15 @@ those artifacts and `boot_app0.bin`. An image larger than its app slot fails
 the release before anything is published. Firmware releases carry **no
 packs**; their notes link to the decks release below.
 
+A manual dispatch is a **dry run** unless the **publish** input is on: both
+jobs build and check the same images, but nothing is published; the images
+stay as the run's workflow artifacts. Turn `publish` on to rebuild a release
+in place, without moving its tag. Either way the images are built from
+`refs/tags/<tag>` when the tag exists, so a rebuild carries the tag's own
+commit and version; a tag that does not exist yet is created at the run's
+commit. Runs for the same tag are serialised, so a manual run cannot race a
+tag push.
+
 **Version.** Every firmware build carries a version string, shown under
 **Settings › Device › About**, in the portal page's footer, as `"version"` in
 `/api/stats` and `/api/status`, and as the first boot log line
@@ -592,13 +601,18 @@ build by hand: `TGC_VERSION=v0.1.0-rc1 pio run -e sticks3`.
 
 1. Write `docs/releases/vX.Y.Z.md`, the "What's new" the workflow puts in the
    notes.
-2. Merge into `main`, push, then tag `vX.Y.Z` and push the tag; `release.yml`
+2. **Dry-run the build**: Actions › **Release** › *Run workflow* with the new
+   tag and **publish** off. It builds and checks the images from the tag's
+   commit (or, for a tag that does not exist yet, the branch's) and keeps them
+   as a workflow artifact; nothing is published, so no device is offered the
+   test build.
+3. Merge into `main`, push, then tag `vX.Y.Z` and push the tag; `release.yml`
    builds and publishes the images.
-3. **Test the merged image on hardware**: write the release's
+4. **Test the merged image on hardware**: write the release's
    `tamagotcho-latest.bin` at `0x0` on a StickS3 and/or a Cardputer ADV and
    confirm it boots. M5Stack rejects an image that does not (v0.7.0 was
    rejected for this on 2026-11-06).
-4. **Publish it on M5Burner**: add version `vX.Y.Z` to the Tamagotcho entry
+5. **Publish it on M5Burner**: add version `vX.Y.Z` to the Tamagotcho entry
    with the release's `tamagotcho-latest.bin` (StickS3 and Cardputer ADV), as
    [docs/m5burner.md](m5burner.md) describes. M5Burner does not follow GitHub:
    without this step it keeps offering the previous version.
