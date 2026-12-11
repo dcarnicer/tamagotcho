@@ -4308,6 +4308,26 @@ decision are listed at the end.
   created at the run's commit (`--target`), and runs are serialised per
   tag. The install-page workflow accepts only `vX.Y.Z`, passes it to shell
   steps through `env:`, and `render.py` HTML-escapes it.
+- **NetFetch reads the response head itself.** HTTPClient restarted its
+  timeout on every header line, read lines without a bound and followed
+  redirects inside `GET()`, so no deadline could reach them. Now connect,
+  redirects and head share one 30 s budget, header lines are capped at 1 KB
+  and the head at 8 KB, at most five same-scheme redirects are followed
+  (relative `Location` paths are refused; GitHub's are absolute), chunked
+  bodies are refused (`BadResponse`), and the caller's cancel is polled
+  during the head too. The pure parts (URL, redirects, head, request text)
+  are `src/net/HttpHead`, with native tests. An unsized catalog or manifest
+  counts as complete only when it ends with LF: on this client a clean close
+  cannot be told from a dropped link. A text body is only grown after the
+  largest free block allows it (`NoMemory`, not an abort). The boot-time
+  update check records its day before reading, so a hang cannot repeat on
+  every boot.
+- **One replace operation, `storage::replaceFile()`**, for downloads, the
+  card's progress copy and deck moves. LittleFS renames over the
+  destination; on the card (FAT) the destination first moves to a hidden
+  `.<name>.old`, which the next mount restores (destination missing) or
+  deletes. `copyFile()` and downloads check the written size after close,
+  so a flush that failed on a full card is not taken for a copy.
 
 Waiting for a decision (not changed): how far a clock sync may move the SRS
 day; a password on the setup AP; the `/fwurl` manifest override; pinning
