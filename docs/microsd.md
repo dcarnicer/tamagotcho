@@ -72,9 +72,10 @@ is pulled, full, slow or corrupt. The device also writes
 **`/tamagotcho/progress.bin`** on the card (the portal's backup format,
 docs/srs.md "Backup and restore from the portal") when it goes to sleep and
 after a restore, so the card always carries a recent backup that a computer
-can read and the portal can restore. The alternative, progress on the card,
-would make it follow the card between devices, but a lost card would lose it
-and every write would wait on the card.
+can read and the portal can restore -- of a progress file the store loaded or
+wrote, never of a damaged one it left alone (docs/srs.md section 4). The
+alternative, progress on the card, would make it follow the card between
+devices, but a lost card would lose it and every write would wait on the card.
 
 ## 3. Design
 
@@ -333,7 +334,11 @@ copy, and `/api/stats` has `card` (state, free and total bytes) and a
 **Progress copy.** Written whenever the device saves for a sleep (the idle
 and explicit deep sleeps, the critical battery, and the dark panel on USB)
 and after a restore, through `/tamagotcho/.progress.tmp`; `srs.bin`, else the
-`.bak` a cut save left, as the portal's download serves.
+`.bak` a cut save left, as the portal's download serves. Only from a state file
+the store loaded or wrote: a store that failed to load keeps the damaged (or
+newer-version) file on disk on purpose (docs/srs.md section 4), and copying it
+would replace the card's last good backup with it. A restore reloads the file
+it swapped in, so that copy is the store's own.
 
 **Sizes** (`TGC_VERSION=v0.0.0-cmp`, against `c8d2e0b`): see
 docs/decisions.md, "microSD: as built".
