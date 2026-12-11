@@ -72,7 +72,9 @@ is pulled, full, slow or corrupt. The device also writes
 **`/tamagotcho/progress.bin`** on the card (the portal's backup format,
 docs/srs.md "Backup and restore from the portal") when it goes to sleep and
 after a restore, so the card always carries a recent backup that a computer
-can read and the portal can restore. The alternative, progress on the card,
+can read and the portal can restore. After a restore the copy is written
+again, so it matches the restored state; what a restore displaces is kept on
+LittleFS only (docs/srs.md §4), never on the card. The alternative, progress on the card,
 would make it follow the card between devices, but a lost card would lose it
 and every write would wait on the card.
 

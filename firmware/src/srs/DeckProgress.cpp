@@ -13,8 +13,9 @@ void sortUnique(std::vector<uint32_t>& v) {
 }
 
 std::vector<uint32_t> forgetOnDelete(const std::vector<uint32_t>& deck,
-                                     const std::vector<uint32_t>& keep) {
+                                     const std::vector<uint32_t>& keep, bool keepComplete) {
     std::vector<uint32_t> out;
+    if (!keepComplete) return out;
     std::set_difference(deck.begin(), deck.end(), keep.begin(), keep.end(),
                         std::back_inserter(out));
     return out;

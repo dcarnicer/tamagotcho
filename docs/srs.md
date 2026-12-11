@@ -121,7 +121,8 @@ are removed in three cases only, each an explicit request (docs/decisions.md,
 
 A deck's kanji are the code points of its card table, read without opening the
 pack (`readPackCodepoints()` in `pack/`). The pure part is `srs/DeckProgress`
-(`forgetOnDelete()`: the deck minus the other decks; `deckResetPreview()`: the
+(`forgetOnDelete()`: the deck minus the other decks, nothing when those cannot
+all be read; `deckResetPreview()`: the
 deck's kanji with a record and how many of them the others share) and
 `SrsStore::forget()` / `resetProgress()`, tested in `test_srs`. A forgotten
 kanji is new again: it has no record, the queue offers it under the new-card
@@ -152,8 +153,12 @@ deleting it again finishes the job -- but never records of a deck that is gone,
 which a later download of it would pick up again (exactly what deleting is meant
 to prevent). If that save fails (a full filesystem, and deleting a deck is how
 space is made), it is tried again once the pack is gone. A pack whose card table
-does not read forgets nothing, since its kanji are unknown. The two resets in the
-settings save at once as well. The previous file stays as `/state/srs.bak` until
+does not read forgets nothing, since its kanji are unknown. The same holds for
+the other decks: if any other deck file does not read, or the card's decks
+cannot be listed (the card is Removed or Unreadable, docs/microsd.md §3.5),
+nothing is forgotten, since a deck that cannot be read may still have those
+kanji. The file is deleted all the same, and the log says why. The two resets
+in the settings save at once as well. The previous file stays as `/state/srs.bak` until
 the next save; it is read only when `srs.bin` fails its checks.
 
 ## 3. Scheduling algorithm
@@ -444,8 +449,14 @@ zone) are NVS, not this file, and deck files are not included.
   then reloads `gSrs` (`begin()` + `beginSession()`) and rebuilds the queue; a
   failed rename or reload puts the safety copy back and reloads the previous
   state, so any failure leaves the previous progress loaded. The safety copy
-  stays on the device after a successful restore (one file; the next restore
-  replaces it). A stale `.progress.tmp` is removed at boot like the other
+  stays on the device after a successful restore. Only the **first restore
+  since boot** replaces it: the state a later restore since boot displaces (the
+  restored progress, with the answers given since) goes to
+  `/state/srs.undo-restore.bin` instead, which is removed once the new state
+  has loaded and is put back if the rename or the reload fails. So after two
+  restores in a row the safety copy still holds the progress from before the
+  first one. The safety copy is not kept across a reboot: the next restore
+  after one replaces it. A stale `.progress.tmp` is removed at boot like the other
   download temps.
 - **Clock after a restore.** The file can come from another device and another
   day. The page posts the browser's clock on every load (`POST /time`, §5.1),
@@ -455,7 +466,8 @@ zone) are NVS, not this file, and deck files are not included.
 - **The microSD card's copy** (Cardputer ADV, docs/microsd.md D3). With a
   card mounted, the device also writes this file to the card as
   `/tamagotcho/progress.bin` (through `/tamagotcho/.progress.tmp`) whenever it
-  saves for a sleep and after a restore: the same bytes `GET /progress`
+  saves for a sleep and after a restore (the card copy follows the live state,
+  as the sleep copy does; the displaced state stays on LittleFS): the same bytes `GET /progress`
   serves, so a computer can keep it and the page can restore it. The state
   itself never leaves LittleFS.
 - **Busy and safety.** The portal is open, so a restore is destructive by
