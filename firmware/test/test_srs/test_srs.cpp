@@ -2923,6 +2923,127 @@ void test_queue_learning_session_cap() {
 void setUp() {}
 void tearDown() {}
 
+// --------------------------------------------------- main file and backup
+// A serialized store with `n` tracked kanji from `firstCp` and `answers`
+// lifetime answers (docs/srs.md section 4).
+std::vector<uint8_t> storeBytes(uint32_t firstCp, uint32_t n, uint32_t answers) {
+    SrsStore s;
+    MemoryIo tmp;
+    s.begin(tmp);
+    s.setToday(5);
+    for (uint32_t i = 0; i < n; ++i) s.getOrCreate(firstCp + i).reps = 1;
+    s.setAnsweredTotal(answers);
+    std::vector<uint8_t> out;
+    TEST_ASSERT_TRUE(s.serialize(out));
+    return out;
+}
+
+// The same bytes with one bit flipped in the first record: the CRC fails.
+std::vector<uint8_t> flipped(std::vector<uint8_t> v) {
+    v[kSrsHeaderSize + 4] ^= 0x10;
+    return v;
+}
+
+void test_backup_used_when_main_corrupt() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.bytes = flipped(storeBytes(0x4E00, 5, 9));
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    TEST_ASSERT_TRUE(srs.loadedFromBackup());
+    TEST_ASSERT_TRUE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(srs.count()));
+    TEST_ASSERT_EQUAL_UINT32(7, srs.answeredTotal());
+}
+
+void test_backup_used_when_main_truncated_or_missing() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    std::vector<uint8_t> truncated = storeBytes(0x4E00, 5, 9);
+    truncated.resize(truncated.size() - 3);
+
+    MemoryIo cut;
+    cut.bytes = truncated;
+    cut.backup = good;
+    SrsStore a;
+    TEST_ASSERT_TRUE(a.begin(cut));
+    TEST_ASSERT_TRUE(a.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(7, a.answeredTotal());
+
+    MemoryIo missing;  // no main file at all, a cut between the two renames
+    missing.backup = good;
+    SrsStore b;
+    TEST_ASSERT_TRUE(b.begin(missing));
+    TEST_ASSERT_TRUE(b.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(b.count()));
+}
+
+void test_main_wins_over_backup() {
+    MemoryIo io;
+    io.bytes = storeBytes(0x4E00, 3, 7);
+    io.backup = storeBytes(0x4E00, 5, 9);  // differs, and is valid too
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    TEST_ASSERT_FALSE(srs.loadedFromBackup());
+    TEST_ASSERT_FALSE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(7, srs.answeredTotal());
+}
+
+void test_both_corrupt_loads_nothing() {
+    MemoryIo io;
+    io.bytes = flipped(storeBytes(0x4E00, 3, 7));
+    io.backup = flipped(storeBytes(0x4E00, 5, 9));
+    SrsStore srs;
+    TEST_ASSERT_FALSE(srs.begin(io));
+    TEST_ASSERT_FALSE(srs.loadedFromBackup());
+    TEST_ASSERT_FALSE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(srs.count()));
+    TEST_ASSERT_EQUAL_UINT32(0, srs.answeredTotal());
+}
+
+// The save after a backup load: the damaged main file is dropped, not rotated
+// over the backup, so the backup keeps the last good state until the new main
+// file is in place; the next save rotates normally again.
+void test_save_after_backup_keeps_backup() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.bytes = flipped(good);
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+
+    srs.setToday(6);
+    srs.grade(0x4E00, Grade::Good, 6, 0, 0.5f);
+    TEST_ASSERT_TRUE(srs.save(io));
+    TEST_ASSERT_TRUE(io.backup == good);
+    TEST_ASSERT_FALSE(io.fromBackup);
+
+    SrsStore again;
+    TEST_ASSERT_TRUE(again.begin(io));
+    TEST_ASSERT_FALSE(again.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(srs.answeredTotal(), again.answeredTotal());
+
+    const std::vector<uint8_t> before = io.bytes;
+    srs.grade(0x4E00, Grade::Good, 6, 0, 0.5f);
+    TEST_ASSERT_TRUE(srs.save(io));
+    TEST_ASSERT_TRUE(io.backup == before);
+}
+
+// A cut after the damaged main file was dropped but before the new one is in
+// place leaves only the backup: it must still load.
+void test_backup_alone_loads_after_cut() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    io.bytes.clear();  // the damaged file was removed, the new one not yet renamed in
+    SrsStore after;
+    TEST_ASSERT_TRUE(after.begin(io));
+    TEST_ASSERT_TRUE(after.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(7, after.answeredTotal());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_init_memory);
@@ -2995,5 +3116,11 @@ int main() {
     RUN_TEST(test_queue_learning_forget);
     RUN_TEST(test_queue_learning_study_more);
     RUN_TEST(test_queue_learning_session_cap);
+    RUN_TEST(test_backup_used_when_main_corrupt);
+    RUN_TEST(test_backup_used_when_main_truncated_or_missing);
+    RUN_TEST(test_main_wins_over_backup);
+    RUN_TEST(test_both_corrupt_loads_nothing);
+    RUN_TEST(test_save_after_backup_keeps_backup);
+    RUN_TEST(test_backup_alone_loads_after_cut);
     return UNITY_END();
 }

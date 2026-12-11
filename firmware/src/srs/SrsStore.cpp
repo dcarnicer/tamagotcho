@@ -139,8 +139,18 @@ void SrsStore::reset() {
 bool SrsStore::begin(StateIo& io) {
     reset();
     std::vector<uint8_t> buf;
-    const bool ok = io.load(buf) && deserialize(buf.data(), buf.size());
+    bool ok = io.load(buf) && deserialize(buf.data(), buf.size());
+    bool fromBackup = false;
+    if (!ok) {
+        // deserialize() leaves the store unchanged on failure, but reset anyway
+        // so the backup is validated against an empty table.
+        reset();
+        ok = io.loadBackup(buf) && deserialize(buf.data(), buf.size());
+        fromBackup = ok;
+    }
     if (!ok) reset();
+    loadedFromBackup_ = fromBackup;
+    io.noteLoadedFromBackup(fromBackup);
     tickStarted_ = false;
     lastTickMs_ = 0;
     return ok;
