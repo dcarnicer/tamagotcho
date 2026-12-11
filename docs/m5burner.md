@@ -75,8 +75,8 @@ v0.7.2 (2026-11-06), v0.6.0 and v0.4.1 are published; v0.7.0 and v0.5.1 were
 rejected; v0.7.1 and v0.4.0 are private drafts. v0.8.0 brought French and
 Portuguese to the UI and the 24-pack deck set; v0.9.0 moved to Arduino 3.
 
-**v0.10.0** (2026-12-10, Arduino 4) was submitted as Public on 2026-12-10 (pending review) with
-the release's `tamagotcho-latest.bin`. Its version description is a short
+**v0.10.0** (2026-12-10, Arduino 4) was submitted as Public on 2026-12-10 with
+the release's `tamagotcho-latest.bin`, and was published by 2026-12-11. Its version description is a short
 summary of `docs/releases/v0.10.0.md`, then two paragraphs for the two kinds of
 M5Burner user: a device on v0.8.0 or v0.9.0 updates over Wi-Fi from
 **Settings › Device › Firmware** and keeps everything (burning keeps the decks
@@ -85,6 +85,13 @@ fresh-install paragraph below. Before submitting, that exact file (sha256
 `b751bb79…`, 1,852,736 bytes) was written at `0x0` on a StickS3 and booted
 "Tamagotcho v0.10.0" in `app0` with its deck and progress. Each release adds a
 version the same way; the older assets remain on their releases.
+
+**v0.10.1** (2026-12-11, fixes and hardening from a review) was submitted as
+Public on 2026-12-11 (pending review), the same way: its file (sha256
+`5a2f8b98…`, 1,850,240 bytes) booted "Tamagotcho v0.10.1" in `app0` on a
+StickS3 first, with its deck and progress. To keep the board's settings
+through that check, its `nvs` partition (`0x9000`, `0x5000` bytes) was read
+before and written back after: the 0x0 image's padding covers it.
 
 **v0.7.0's new layout** moves the deck storage, so Burning v0.7.0 or later
 over v0.6.0 or older loses the decks and the progress as well as the settings.
