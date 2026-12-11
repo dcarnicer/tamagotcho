@@ -41,7 +41,7 @@ int gChoiceSaved = -1;  // row of the saved value, -1 when none (Forget Wi-Fi)
 
 // The Hard threshold as the Study row and its picker show it: "3 s", "off".
 void hardAfterText(uint16_t ms, char* out, size_t n) {
-    if (ms == 0xFFFF)
+    if (ms == tgc::kSrsSlowMsOff)
         snprintf(out, n, "%s", ui().hardAfterOff);
     else
         st::formatSeconds(ms, ui().decimalPoint, out, n);
@@ -268,7 +268,7 @@ void openChoice(Choice which) {
         gChoiceValues[0] = 1500;
         gChoiceValues[1] = 3000;
         gChoiceValues[2] = 5000;
-        gChoiceValues[3] = 0xFFFF;  // disables Hard
+        gChoiceValues[3] = tgc::kSrsSlowMsOff;  // disables Hard
         for (int i = 0; i < gChoiceCount; ++i)
             if (gChoiceValues[i] == gSrs.slowMs()) saved = i;
     }
