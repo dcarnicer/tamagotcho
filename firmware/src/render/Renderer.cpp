@@ -89,12 +89,23 @@ bool Renderer::begin(const PackReader& pack, size_t cacheBudget) {
     return true;
 }
 
+// Frees every bitmap in the unbounded table and leaves its pointers null.
+void Renderer::releaseTable() {
+    if (!cache_ || !pack_) return;
+    const Allocator& a = pack_->allocator();
+    for (uint32_t i = 0; i < pack_->glyphCount(); ++i)
+        if (cache_[i]) {
+            a.release(cache_[i]);
+            cache_[i] = nullptr;
+        }
+    cached_ = 0;
+}
+
 void Renderer::end() {
     if (pack_) {
         const Allocator& a = pack_->allocator();
         if (cache_) {
-            for (uint32_t i = 0; i < pack_->glyphCount(); ++i)
-                if (cache_[i]) a.release(cache_[i]);
+            releaseTable();
             a.release(cache_);
         }
         if (slots_) {
@@ -210,11 +221,16 @@ const uint8_t* Renderer::bitmapFor(const Glyph& g) {
     if (g.set != kGlyphSetLarge) {
         if (slots_) return boundedBitmap(g, idx, n);
         if (cache_[idx]) return cache_[idx];
+        // A real deck never gets here (a whole Joyo deck is 1.5 MB); a hostile
+        // one of oversized glyphs empties the table instead of filling PSRAM
+        // and then the internal heap that psramAllocator() falls back to.
+        if (cached_ + n > kTableBytes) releaseTable();
         uint8_t* buf = static_cast<uint8_t*>(a.alloc(n));
         const int64_t t0 = esp_timer_get_time();
         if (buf && pack_->readGlyphBitmap(g, buf, n)) {
             lastFetchUs_ = static_cast<uint32_t>(esp_timer_get_time() - t0);
             cache_[idx] = buf;
+            cached_ += n;
             return buf;
         }
         if (buf) a.release(buf);

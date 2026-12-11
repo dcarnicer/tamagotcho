@@ -29,14 +29,16 @@ class Renderer {
 public:
     ~Renderer() { end(); }
     // `pack` must outlive the renderer. `cacheBudget` 0: every decoded glyph
-    // of sets 1-3 is kept until end() (a table of a pointer per glyph, and the
-    // bitmaps; a Joyo deck seen whole would hold 1.5 MB). Otherwise at most
-    // that many bytes of them, the least recently drawn going first, in at
-    // most kCacheSlots bitmaps. The app always passes a budget
-    // (glyphCacheBudget()): a hostile deck could otherwise fill PSRAM.
+    // of sets 1-3 is kept (with PSRAM: a table of a pointer per glyph, and the
+    // bitmaps; a Joyo deck seen whole would hold 1.5 MB), up to kTableBytes,
+    // past which the whole table is emptied and fills again: a hostile deck of
+    // large glyphs cannot fill PSRAM, and a real one never reaches it.
+    // Otherwise at most that many bytes of them, the least recently drawn
+    // going first, in at most kCacheSlots bitmaps (a board without PSRAM).
     bool begin(const PackReader& pack, size_t cacheBudget = 0);
     void end();
     static constexpr int kCacheSlots = 96;
+    static constexpr size_t kTableBytes = 2u * 1024u * 1024u;
 
     // Kanji (set 0 or 1) centred horizontally in the box, vertically centred
     // as an em square. Draws a '?' box if the glyph is missing.
@@ -138,7 +140,8 @@ private:
     };
     CacheSlot* slots_ = nullptr;
     size_t budget_ = 0;
-    size_t cached_ = 0;  // bytes in the slots
+    size_t cached_ = 0;  // bytes in the slots, or in the table (cache_)
+    void releaseTable();
     uint32_t tick_ = 0;
     const uint8_t* boundedBitmap(const Glyph& g, uint32_t idx, size_t n);
     uint8_t* scratch_ = nullptr;

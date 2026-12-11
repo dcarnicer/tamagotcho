@@ -227,11 +227,11 @@ estimate until the device logs them):
   | N1    | 1,232 |  2,833 | 130.8 + 11.3 KB |  12.3 KB |
   | Jōyō  | 2,136 |  4,647 | 232.4 + 18.6 KB |  17.0 KB |
 
-  The renderer's cache of decoded small glyphs has a 1 MB budget with PSRAM
-  (every small kanji of a Jōyō deck drawn once would be 1.5 MB; a hostile
-  deck of large glyphs could fill PSRAM otherwise, docs/pack-format.md "Glyph
-  limits"); without PSRAM a 16 KB budget, plus 1.2 KB of slots and the 4.6 KB
-  set-0 scratch. The queue holds
+  The renderer's cache of decoded small glyphs keeps every glyph with PSRAM
+  (every small kanji of a Jōyō deck drawn once would be 1.5 MB) up to 2 MB,
+  past which it empties and fills again, so a hostile deck of oversized glyphs
+  cannot fill PSRAM (docs/pack-format.md "Glyph limits"); without it a 16 KB
+  budget, plus 1.2 KB of slots and the 4.6 KB set-0 scratch. The queue holds
   2 bytes a card and its items; a rebuild needs 12 bytes per due or new card
   for a moment (reserved exactly, not grown by doubling). The SRS table is 16
   bytes a record (34 KB for all of Jōyō), grown 64 records at a time; a save
