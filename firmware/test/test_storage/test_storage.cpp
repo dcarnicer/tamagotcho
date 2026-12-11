@@ -74,6 +74,25 @@ void test_deck_file_names() {
     TEST_ASSERT_EQUAL('.', fileNameOf(kCardProgressTmp)[0]);
 }
 
+// Names compare without regard to ASCII case (FAT): one deck, whichever place.
+void test_name_case() {
+    TEST_ASSERT_TRUE(deckNameEquals("n5-en.tgc", "N5-EN.tgc"));
+    TEST_ASSERT_TRUE(deckNameEquals("n5-en.tgc", "n5-en.tgc"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5-en.tgc", "n5-es.tgc"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5-en.tgc", "n5-en.tgc.bak"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5_en.tgc", "n5-en.tgc"));  // only letters fold
+    TEST_ASSERT_TRUE(sameDeckFile("/packs/N5-en.tgc", "/sd/tamagotcho/decks/n5-EN.tgc"));
+    TEST_ASSERT_FALSE(sameDeckFile("/packs/n5-en.tgc", "/packs/n5-es.tgc"));
+    TEST_ASSERT_TRUE(sameDeckFile("N5-en.tgc", "/packs/n5-en.tgc"));
+    TEST_ASSERT_FALSE(sameDeckFile("", "/packs/n5-en.tgc"));
+    // The merge: the card's N5-EN.tgc is the device's n5-en.tgc, so it is shadowed.
+    const std::vector<DeckFile> m = mergeDecks({deck(DeckPlace::Device, "n5-en.tgc", 700)},
+                                               {deck(DeckPlace::Card, "N5-EN.tgc", 650)});
+    TEST_ASSERT_EQUAL(1, (int)m.size());
+    TEST_ASSERT_TRUE(m[0].place == DeckPlace::Device);
+    TEST_ASSERT_EQUAL_STRING("n5-en.tgc", m[0].name.c_str());
+}
+
 // One row per file name, sorted by it; the device's copy wins a tie.
 void test_merge() {
     const std::vector<DeckFile> device = {deck(DeckPlace::Device, "n5-en.tgc", 700),
@@ -142,6 +161,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_paths);
     RUN_TEST(test_deck_file_names);
+    RUN_TEST(test_name_case);
     RUN_TEST(test_merge);
     RUN_TEST(test_move_fit);
     RUN_TEST(test_format_gb);

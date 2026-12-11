@@ -32,12 +32,30 @@ bool isDeckFileName(const std::string& name) {
            name.compare(name.size() - kExt.size(), kExt.size(), kExt) == 0;
 }
 
+namespace {
+
+char asciiLower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
+
+}  // namespace
+
+bool deckNameEquals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (asciiLower(a[i]) != asciiLower(b[i])) return false;
+    return true;
+}
+
+bool sameDeckFile(const std::string& a, const std::string& b) {
+    return deckNameEquals(fileNameOf(a), fileNameOf(b));
+}
+
 std::vector<DeckFile> mergeDecks(const std::vector<DeckFile>& device,
                                  const std::vector<DeckFile>& card) {
     std::vector<DeckFile> out = device;
     for (const DeckFile& c : card) {
-        const bool shadowed = std::any_of(device.begin(), device.end(),
-                                          [&](const DeckFile& d) { return d.name == c.name; });
+        const bool shadowed = std::any_of(device.begin(), device.end(), [&](const DeckFile& d) {
+            return deckNameEquals(d.name, c.name);
+        });
         if (!shadowed) out.push_back(c);
     }
     std::sort(out.begin(), out.end(),

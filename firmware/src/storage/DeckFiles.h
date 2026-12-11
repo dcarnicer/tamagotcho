@@ -56,6 +56,14 @@ std::string fileNameOf(const std::string& path);
 // A deck file in a folder listing: "<name>.tgc", not hidden (a temp, or a
 // computer's "._n5-en.tgc" on the card).
 bool isDeckFileName(const std::string& name);
+// Two deck file names are the same deck when they are equal without regard to
+// ASCII case: the card's FAT is case-insensitive ("N5-en.tgc" is "n5-en.tgc"
+// there, and renaming over one replaces the other), and a catalog or a
+// computer's copy names one deck in either case. Names only, no folder.
+bool deckNameEquals(const std::string& a, const std::string& b);
+// The same deck by path or name: the file names of `a` and `b`
+// (fileNameOf()) are deckNameEquals(), whichever places they are in.
+bool sameDeckFile(const std::string& a, const std::string& b);
 
 struct DeckFile {
     std::string path;  // its deck path
