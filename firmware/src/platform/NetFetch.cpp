@@ -6,12 +6,13 @@
 // so no deadline could reach it. The body is read from the same connection.
 #include "platform/NetFetch.h"
 
+#include "net/HttpHead.h"
+
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -38,8 +39,6 @@ constexpr uint32_t kRequestMs = 30000;        // connect, redirects and the resp
 constexpr uint32_t kTextIdleMs = 10000;       // fetchText: no data for this long -> Stalled
 constexpr int kHttpOk = 200;
 constexpr uint8_t kMaxRedirects = 5;          // hops followed for one request
-constexpr size_t kMaxHeadLine = 1024;         // one line of the response head
-constexpr size_t kMaxHeadBytes = 8 * 1024;    // the whole head
 // Internal RAM kept free beyond a text buffer's growth (the TLS state, the
 // lwIP buffers): std::string::reserve() aborts on a failed allocation here.
 constexpr size_t kTextHeapMarginBytes = 4096;
@@ -115,94 +114,37 @@ private:
     std::unique_ptr<WiFiClient> plain_;
 };
 
-// A parsed http:// or https:// URL. `origin` is "scheme://authority" as written,
-// the base of a redirect that starts with "/".
-struct Url {
-    bool https = false;
-    std::string host;     // without the brackets of an IPv6 literal
-    uint16_t port = 80;
-    std::string target;   // path and query, from '/'
-    std::string origin;
+// The caller's cancel poll while the request is in flight. It is the progress
+// callback called with done = 0 (netProgress() polls the buttons and redraws, and
+// a press cancels), at most every kPollMs, so a press works while the head is
+// read. A false answer cancels.
+constexpr uint32_t kPollMs = 100;
+
+struct Poll {
+    FetchProgressFn fn = nullptr;
+    void* ctx = nullptr;
+    size_t total = 0;
+    bool polled = false;
+    uint32_t lastMs = 0;
+
+    bool cancelled() {
+        if (!fn) return false;
+        const uint32_t now = millis();
+        if (polled && now - lastMs < kPollMs) return false;
+        polled = true;
+        lastMs = now;
+        return !fn(0, total, ctx);
+    }
 };
 
-// Parses a whole http:// or https:// URL. No user information; a fragment is
-// dropped. False for anything else.
-bool parseUrl(const std::string& s, Url* u) {
-    size_t schemeLen = 0;
-    if (s.compare(0, 8, "https://") == 0) {
-        u->https = true;
-        schemeLen = 8;
-    } else if (s.compare(0, 7, "http://") == 0) {
-        u->https = false;
-        schemeLen = 7;
-    } else {
-        return false;
-    }
-    const size_t pathAt = s.find_first_of("/?#", schemeLen);
-    const std::string authority = s.substr(schemeLen, pathAt == std::string::npos ? std::string::npos : pathAt - schemeLen);
-    std::string target = pathAt == std::string::npos ? std::string("/") : s.substr(pathAt);
-    const size_t hash = target.find('#');
-    if (hash != std::string::npos) target.erase(hash);
-    if (target.empty() || target[0] != '/') target = "/" + target;
-    if (authority.find('@') != std::string::npos) return false;
-
-    std::string host = authority;
-    std::string portText;
-    if (!authority.empty() && authority[0] == '[') {
-        const size_t close = authority.find(']');
-        if (close == std::string::npos) return false;
-        host = authority.substr(1, close - 1);
-        const std::string after = authority.substr(close + 1);
-        if (!after.empty()) {
-            if (after[0] != ':') return false;
-            portText = after.substr(1);
-        }
-    } else {
-        const size_t colon = authority.rfind(':');
-        if (colon != std::string::npos) {
-            host = authority.substr(0, colon);
-            portText = authority.substr(colon + 1);
-        }
-    }
-    if (host.empty()) return false;
-    uint32_t port = u->https ? 443 : 80;
-    if (!portText.empty()) {
-        port = 0;
-        for (char c : portText) {
-            if (c < '0' || c > '9') return false;
-            port = port * 10 + static_cast<uint32_t>(c - '0');
-            if (port > 65535) return false;
-        }
-        if (port == 0) return false;
-    }
-    u->host = host;
-    u->port = static_cast<uint16_t>(port);
-    u->target = target;
-    u->origin = std::string(u->https ? "https://" : "http://") + authority;
-    return true;
-}
-
-// The Location of a redirect: an absolute URL, a "//host" one, or an absolute
-// path on the same origin. Relative paths are refused.
-bool resolveLocation(const Url& base, const std::string& loc, Url* out) {
-    if (loc.compare(0, 7, "http://") == 0 || loc.compare(0, 8, "https://") == 0)
-        return parseUrl(loc, out);
-    if (loc.compare(0, 2, "//") == 0)
-        return parseUrl(std::string(base.https ? "https:" : "http:") + loc, out);
-    if (!loc.empty() && loc[0] == '/') return parseUrl(base.origin + loc, out);
-    return false;
-}
-
-bool isRedirect(int code) {
-    return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
-}
-
-// One line of the response head without its CRLF. Stalled when the deadline
-// passes or the connection ends first; BadResponse past kMaxHeadLine/kMaxHeadBytes.
-FetchStatus readHeadLine(WiFiClient& c, Deadline end, size_t* headBytes, std::string* line) {
-    line->clear();
+// Reads the response head: the bytes up to and including its blank line, at most
+// http::kMaxHeadBytes. Stalled when the deadline passes or the connection ends
+// first, Cancelled when the poll says so.
+FetchStatus readHeadText(WiFiClient& c, Deadline end, Poll& poll, std::string* text) {
+    text->clear();
     for (;;) {
         if (end.passed()) return FetchStatus::Stalled;
+        if (poll.cancelled()) return FetchStatus::Cancelled;
         const int avail = c.available();
         if (avail < 0) return FetchStatus::Stalled;
         if (avail == 0) {
@@ -212,70 +154,13 @@ FetchStatus readHeadLine(WiFiClient& c, Deadline end, size_t* headBytes, std::st
         }
         const int ch = c.read();
         if (ch < 0) return FetchStatus::Stalled;
-        if (++*headBytes > kMaxHeadBytes) return FetchStatus::BadResponse;
-        if (ch == '\n') return FetchStatus::Ok;
-        if (ch == '\r') continue;
-        if (line->size() >= kMaxHeadLine) return FetchStatus::BadResponse;
-        line->push_back(static_cast<char>(ch));
-    }
-}
-
-struct Head {
-    int code = 0;
-    long size = -1;           // Content-Length, -1 when none
-    std::string location;
-    bool transferCoded = false;  // a Transfer-Encoding other than identity: not read
-};
-
-bool parseLength(const std::string& v, long* out) {
-    if (v.empty() || v.size() > 10) return false;
-    long n = 0;
-    for (char c : v) {
-        if (c < '0' || c > '9') return false;
-        n = n * 10 + (c - '0');
-    }
-    if (n > 0x7FFFFFFFL) return false;
-    *out = n;
-    return true;
-}
-
-std::string trimmed(const std::string& s) {
-    const size_t b = s.find_first_not_of(" \t");
-    if (b == std::string::npos) return std::string();
-    const size_t e = s.find_last_not_of(" \t");
-    return s.substr(b, e - b + 1);
-}
-
-std::string lowered(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-FetchStatus readHead(WiFiClient& c, Deadline end, Head* h) {
-    size_t bytes = 0;
-    std::string line;
-    FetchStatus st = readHeadLine(c, end, &bytes, &line);
-    if (st != FetchStatus::Ok) return st;
-    // "HTTP/1.x NNN reason"
-    if (line.compare(0, 7, "HTTP/1.") != 0 || line.size() < 12 || line[8] != ' ') return FetchStatus::BadResponse;
-    for (size_t i = 9; i < 12; ++i)
-        if (line[i] < '0' || line[i] > '9') return FetchStatus::BadResponse;
-    h->code = (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
-    for (;;) {
-        st = readHeadLine(c, end, &bytes, &line);
-        if (st != FetchStatus::Ok) return st;
-        if (line.empty()) return FetchStatus::Ok;
-        const size_t colon = line.find(':');
-        if (colon == std::string::npos) continue;
-        const std::string name = lowered(line.substr(0, colon));
-        const std::string value = trimmed(line.substr(colon + 1));
-        if (name == "content-length") {
-            if (!parseLength(value, &h->size)) return FetchStatus::BadResponse;
-        } else if (name == "location") {
-            h->location = value;
-        } else if (name == "transfer-encoding") {
-            h->transferCoded = lowered(value) != "identity";
-        }
+        text->push_back(static_cast<char>(ch));
+        if (text->size() > http::kMaxHeadBytes) return FetchStatus::BadResponse;
+        // The head ends with a blank line: LF LF, or LF CR LF.
+        const size_t n = text->size();
+        if (ch == '\n' && n >= 2 &&
+            ((*text)[n - 2] == '\n' || (n >= 3 && (*text)[n - 2] == '\r' && (*text)[n - 3] == '\n')))
+            return FetchStatus::Ok;
     }
 }
 
@@ -294,17 +179,17 @@ void closeExchange(Exchange* ex) {
     if (ex->client) ex->client->stop();
 }
 
-// Connects to `url`, sends the GET and reads the response head, following
+// Connects to `start`, sends the GET and reads the response head, following
 // redirects (at most kMaxRedirects, each hop with the same scheme as the first
-// URL: an https request never leaves TLS, and an http one never enters it).
-// Everything, the redirects included, must finish before `end`. Ok leaves
-// `ex->client` open at the body of a 200 answer, `ex->size` its length.
-FetchStatus openGet(const String& start, bool http10, Deadline end, Exchange* ex) {
-    Url url;
-    if (!parseUrl(std::string(start.c_str()), &url)) return FetchStatus::BadUrl;
-    const bool firstHttps = url.https;
+// URL: http::redirectTarget()). Everything, the redirects included, must finish
+// before `end`, and `poll` may cancel it. Ok leaves `ex->client` open at the body
+// of a 200 answer, `ex->size` its length.
+FetchStatus openGet(const String& start, bool http10, Deadline end, Poll& poll, Exchange* ex) {
+    http::Url url;
+    if (!http::parseUrl(std::string(start.c_str()), &url)) return FetchStatus::BadUrl;
     for (uint8_t hop = 0;; ++hop) {
         if (end.passed()) return FetchStatus::Stalled;
+        if (poll.cancelled()) return FetchStatus::Cancelled;
         if (ex->client) ex->client->stop();
         ex->client = ex->transport.open(url.https, end.leftMs());
         if (!ex->client) return FetchStatus::NoMemory;
@@ -317,25 +202,20 @@ FetchStatus openGet(const String& start, bool http10, Deadline end, Exchange* ex
         }
         if (url.https) logNetHeap("after TLS connect");
 
-        std::string hostHeader = url.host.find(':') != std::string::npos ? "[" + url.host + "]" : url.host;
-        const bool defaultPort = url.port == (url.https ? 443 : 80);
-        if (!defaultPort) hostHeader += ":" + std::to_string(url.port);
-        std::string req = "GET " + url.target + " HTTP/" + (http10 ? "1.0" : "1.1") + "\r\nHost: " +
-                          hostHeader + "\r\nUser-Agent: Tamagotcho\r\nConnection: close\r\n";
-        if (!http10) req += "Accept-Encoding: identity\r\n";
-        req += "\r\n";
+        const std::string req = http::buildGetRequest(url, http10);
         if (ex->client->write(reinterpret_cast<const uint8_t*>(req.data()), req.size()) != req.size())
             return FetchStatus::Connect;
 
-        Head h;
-        FetchStatus st = readHead(*ex->client, end, &h);
-        ex->code = h.code;
+        std::string text;
+        FetchStatus st = readHeadText(*ex->client, end, poll, &text);
         if (st != FetchStatus::Ok) return st;
-        if (isRedirect(h.code) && !h.location.empty()) {
+        http::Head h;
+        if (http::parseHead(text, &h) != http::HeadError::Ok) return FetchStatus::BadResponse;
+        ex->code = h.code;
+        if (http::isRedirect(h.code) && !h.location.empty()) {
             if (hop >= kMaxRedirects) return FetchStatus::BadResponse;
-            Url next;
-            if (!resolveLocation(url, h.location, &next) || next.https != firstHttps)
-                return FetchStatus::BadUrl;
+            http::Url next;
+            if (!http::redirectTarget(url, h.location, &next)) return FetchStatus::BadUrl;
             url = next;
             continue;
         }
@@ -445,7 +325,8 @@ private:
 FetchResult fetchToSink(const FetchBodyRequest& req, FetchSink& sink) {
     FetchResult res;
     Exchange ex;
-    FetchStatus st = openGet(req.url, req.http10, Deadline::in(kRequestMs), &ex);
+    Poll poll{req.progress, req.progressCtx, req.expectBytes};
+    FetchStatus st = openGet(req.url, req.http10, Deadline::in(kRequestMs), poll, &ex);
     res.httpCode = ex.code;
     res.tlsError = ex.tlsError;
     if (st != FetchStatus::Ok) {
@@ -586,7 +467,8 @@ FetchResult fetchText(const String& url, size_t maxBytes, uint32_t timeoutMs, st
     // One budget for the whole request: connect, redirects, head and body.
     const Deadline end = Deadline::in(timeoutMs);
     Exchange ex;
-    FetchStatus st = openGet(url, /*http10=*/true, end, &ex);
+    Poll poll;
+    FetchStatus st = openGet(url, /*http10=*/true, end, poll, &ex);
     res.httpCode = ex.code;
     res.tlsError = ex.tlsError;
     if (st == FetchStatus::Ok && ex.size >= 0 && static_cast<size_t>(ex.size) > maxBytes)
