@@ -570,7 +570,7 @@ void WifiPortal::registerRoutes() {
     server_->collectHeaders(kHeaders, 3);
     // The guard runs for every request before any handler, so no route (and no
     // 404) can be reached from another site or under another name: see
-    // requestAllowed() and portal/PortalGuard.h.
+    // requestPermitted() and portal/PortalGuard.h.
     server_->addMiddleware([this](WebServer&, Middleware::Callback next) -> bool {
         if (!requestPermitted()) {
             sendForbidden();

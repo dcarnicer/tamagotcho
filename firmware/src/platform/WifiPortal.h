@@ -240,7 +240,7 @@ public:
     static constexpr const char* kApUrl = "http://192.168.4.1/";
     // The address the portal answers to in setup mode (the access point's) and
     // the mDNS name it may answer to in home mode; both are checked against the
-    // Host header (requestAllowed()).
+    // Host header (requestPermitted()).
     static constexpr const char* kApHost = "192.168.4.1";
     static constexpr const char* kMdnsFqdn = "tamagotcho.local";
     static constexpr const char* kMdnsHost = "tamagotcho";
