@@ -578,9 +578,10 @@ those artifacts and `boot_app0.bin`. An image larger than its app slot fails
 the release before anything is published. Firmware releases carry **no
 packs**; their notes link to the decks release below.
 
-A manual dispatch is a **dry run** unless the **publish** input is on: both
-jobs build and check the same images, but nothing is published; the images
-stay as the run's workflow artifacts. Turn `publish` on to rebuild a release
+A manual dispatch is a **dry run** unless the **publish** input is on: it
+builds the same images, writes the firmware manifest and runs the app slot
+check, but publishes nothing; the images and the manifest stay as the run's
+workflow artifacts. Turn `publish` on to rebuild a release
 in place, without moving its tag. Either way the images are built from
 `refs/tags/<tag>` when the tag exists, so a rebuild carries the tag's own
 commit and version; a tag that does not exist yet is created at the run's

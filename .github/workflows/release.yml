@@ -249,23 +249,18 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    name: Publish GitHub release
+  # Runs on a dry run too, so a manual run catches an image that outgrew its
+  # app slot before anyone tags or publishes it.
+  manifest:
+    name: Firmware manifest and app slot check
     needs: [resolve, firmware]
-    # A tag push publishes; a manual run is a dry run unless asked to publish.
-    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      # The release's "What's new": docs/releases/<tag>.md when there is one;
-      # the manifest's script, platformio.ini and the partition tables.
+      # The manifest's script, platformio.ini and the partition tables.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.ref || github.sha }}
           sparse-checkout: |
-            docs/releases
-            docs/images
             firmware/platformio.ini
             firmware/partitions
             tools/release
@@ -275,6 +270,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: firmware-*
           merge-multiple: true
 
       # tamagotcho-firmware.txt, the manifest the devices read from
@@ -289,12 +285,44 @@ jobs:
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
+          mkdir -p manifest
           python3 repo/tools/release/firmware_manifest.py --version "$TAG" \
             --project repo/firmware --dist dist \
             --m5stack-ota "dist/tamagotcho-${TAG#v}-ota.bin" \
             --alias sticks3 --alias cardputer-adv \
-            --out dist/tamagotcho-firmware.txt
-          cat dist/tamagotcho-firmware.txt
+            --out manifest/tamagotcho-firmware.txt
+          cat manifest/tamagotcho-firmware.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-manifest
+          path: manifest/tamagotcho-firmware.txt
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: [resolve, firmware, manifest]
+    # A tag push publishes; a manual run is a dry run unless asked to publish.
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The release's "What's new": docs/releases/<tag>.md when there is one.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
+          sparse-checkout: |
+            docs/releases
+            docs/images
+          sparse-checkout-cone-mode: false
+          path: repo
+
+      # The images, and tamagotcho-firmware.txt from the manifest job.
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Checksums
         run: |
