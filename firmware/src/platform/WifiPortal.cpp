@@ -2112,17 +2112,19 @@ void WifiPortal::handleUploadChunk() {
                 break;
             }
             // Replacing the loaded deck (in either place): the app closes its
-            // file first, or neither the remove nor the rename could touch it.
-            // A FAT rename does not overwrite: the old file goes first.
+            // file first, or the replace could not touch it. replaceFile() keeps
+            // the old pack until the new one is in place (on the card it waits
+            // under its old-copy name, which the next mount restores after a
+            // power cut).
             const String dst = storage::deckPathFor(uploadPlace_, uploadName_);
             const bool closed = hooks_.onBeforeReplace && hooks_.onBeforeReplace(dst.c_str());
-            const bool hadDst = storage::removeIfExists(dst);
-            if (!storage::renameFile(tmp, dst)) {
+            bool dstChanged = false;
+            if (!storage::replaceFile(tmp, dst, &dstChanged)) {
                 Serial.printf("[wifi] upload rename failed %s\n", uploadName_.c_str());
                 abortUpload(UploadError::CannotStore);  // removes the temp, answers
                 // The old pack is gone, or the app closed it: let it rescan
                 // rather than keep a reader on a missing file or no deck.
-                if ((hadDst || closed) && hooks_.onPacksChanged) hooks_.onPacksChanged();
+                if ((dstChanged || closed) && hooks_.onPacksChanged) hooks_.onPacksChanged();
                 break;
             }
             uploadActive_ = false;
