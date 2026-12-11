@@ -2165,8 +2165,11 @@ void test_utf8_overlong_forms_are_invalid() {
 // in both modes. Packs that are not there are skipped.
 void test_every_real_pack_opens() {
     int opened = 0;
+    // Plus $TGC_PACK_DIR, e.g. a published decks release downloaded somewhere.
+    const char* extra = std::getenv("TGC_PACK_DIR");
     for (const char* dir : {"../tools/pack-builder/out", "../tools/pack-builder/fixtures",
-                            "../firmware/data/packs"}) {
+                            "../firmware/data/packs", extra && *extra ? extra : ""}) {
+        if (!*dir) continue;
         DIR* d = opendir(dir);
         if (!d) continue;
         while (const dirent* e = readdir(d)) {
