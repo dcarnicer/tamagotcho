@@ -137,6 +137,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
+          # The header's build_time is the commit time, not the wall clock, so
+          # the same commit gives the same bytes and an unchanged deck keeps its
+          # SHA-256 (docs/pack-format.md; pack.default_build_time).
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           for lang in $LANGS; do
             for n in $LEVELS; do
               uv run tamagotcho-pack build --jlpt "$n" --lang "$lang" --strokes --common-readings \

@@ -300,3 +300,30 @@ def test_option_px_zero_omits_set3():
     assert {g.set for g in p.glyphs} == {0, 1, 2}
     assert [c.codepoint for c in p.cards] == [c.codepoint for c in cards]
 
+
+@needs_font
+def test_build_time_from_source_date_epoch(monkeypatch):
+    # Two builds of the same inputs, made at different wall-clock times, are the
+    # same bytes when SOURCE_DATE_EPOCH is set, and the header carries it.
+    cards = mini_cards()
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1765400000")
+    a = build_pack(cards, paths.DEFAULT_FONT, "en", "JLPT N5", 32, 16, 12, 18)
+    monkeypatch.setattr(pack_mod.time, "time", lambda: 2_000_000_000.0)
+    b = build_pack(cards, paths.DEFAULT_FONT, "en", "JLPT N5", 32, 16, 12, 18)
+    assert a == b
+    assert read_pack(a).header["build_time"] == 1765400000
+
+
+def test_build_time_wall_clock_without_source_date_epoch(monkeypatch):
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    monkeypatch.setattr(pack_mod.time, "time", lambda: 1_700_000_000.9)
+    assert pack_mod.default_build_time() == 1_700_000_000
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "")
+    assert pack_mod.default_build_time() == 1_700_000_000
+
+
+@pytest.mark.parametrize("value", ["soon", "1.5", "-1", str(2**32)])
+def test_build_time_rejects_a_bad_source_date_epoch(monkeypatch, value):
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", value)
+    with pytest.raises(ValueError, match="SOURCE_DATE_EPOCH"):
+        pack_mod.default_build_time()

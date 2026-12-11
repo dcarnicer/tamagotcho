@@ -3,6 +3,7 @@ docs/pack-format.md."""
 
 from __future__ import annotations
 
+import os
 import struct
 import time
 from dataclasses import dataclass, field
@@ -73,6 +74,24 @@ def card_strings(c: Card) -> tuple[str, str, str]:
         READING_SEP.join(c.onyomi),
         READING_SEP.join(c.kunyomi),
     )
+
+
+def default_build_time() -> int:
+    """The header's build_time when the caller gives none. It is
+    SOURCE_DATE_EPOCH (unix seconds, the reproducible-builds convention) when
+    that variable is set, so the same inputs give the same bytes: decks.yml sets
+    it to the commit time. Without it, the wall clock. An empty or malformed
+    value is an error, not a silent fallback."""
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "")
+    if raw == "":
+        return int(time.time())
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"SOURCE_DATE_EPOCH must be whole unix seconds, not {raw!r}") from None
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError(f"SOURCE_DATE_EPOCH {value} is outside the u32 build_time field")
+    return value
 
 
 def write_pack(
@@ -188,7 +207,7 @@ def write_pack(
         strings_off + deck_rel, lang.encode("ascii").ljust(4, b"\0"),
         large_px, small_px, text_px, text_line_height, text_ascent,
         option_px, option_line_height, option_ascent,
-        int(time.time()) if build_time is None else build_time, stroke_off,
+        default_build_time() if build_time is None else build_time, stroke_off,
     )
     if words is not None:
         header += struct.pack(HEADER_EXT_FMT, words_off, 0, 0, 0)
