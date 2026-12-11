@@ -2017,6 +2017,33 @@ void test_ui_lang_code() {
     TEST_ASSERT_EQUAL_STRING("fr", uiLangCodeFor(-1, "fr"));
 }
 
+// The table in use as an RTC-memory index (ui/UiLang.h): the critical-battery
+// notice after a wake must be in the language the device was left in, which
+// Auto only knows from the pack that is not open yet on that path.
+void test_ui_lang_rtc_index() {
+    using tgc::UiLang;
+    using tgc::uiLangCodeOf;
+    using tgc::uiLangOf;
+
+    TEST_ASSERT_EQUAL(UiLang::English, uiLangOf("en"));
+    TEST_ASSERT_EQUAL(UiLang::Spanish, uiLangOf("es"));
+    TEST_ASSERT_EQUAL(UiLang::French, uiLangOf("fr"));
+    TEST_ASSERT_EQUAL(UiLang::Portuguese, uiLangOf("pt"));
+    TEST_ASSERT_EQUAL(UiLang::English, uiLangOf(nullptr));
+    TEST_ASSERT_EQUAL(UiLang::English, uiLangOf(""));
+
+    TEST_ASSERT_EQUAL_STRING("en", uiLangCodeOf(UiLang::English));
+    TEST_ASSERT_EQUAL_STRING("es", uiLangCodeOf(UiLang::Spanish));
+    TEST_ASSERT_EQUAL_STRING("fr", uiLangCodeOf(UiLang::French));
+    TEST_ASSERT_EQUAL_STRING("pt", uiLangCodeOf(UiLang::Portuguese));
+    // An unknown byte from an older RTC layout reads as English.
+    TEST_ASSERT_EQUAL_STRING("en", uiLangCodeOf(static_cast<UiLang>(99)));
+
+    // Round trip: what sleepNow() stores, boot() turns back into a pack code.
+    for (const char* code : {"en", "es", "fr", "pt"})
+        TEST_ASSERT_EQUAL_STRING(code, uiLangCodeOf(uiLangOf(code)));
+}
+
 // The first-boot language picker: only with no stored preference and no deck;
 // its rows map to explicit preferences (English first and preselected), never
 // Auto, so the choice survives a deck in the other language. Pure (ui/UiLang.h).
@@ -2251,6 +2278,7 @@ int main() {
     RUN_TEST(test_utf8_encode);
     RUN_TEST(test_blend);
     RUN_TEST(test_ui_lang_code);
+    RUN_TEST(test_ui_lang_rtc_index);
     RUN_TEST(test_first_boot_lang_picker);
     RUN_TEST(test_battery_guard);
     RUN_TEST(test_text_wrap);

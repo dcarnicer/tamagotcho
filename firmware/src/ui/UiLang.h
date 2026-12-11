@@ -1,8 +1,9 @@
 #pragma once
 // Maps the stored UI-language preference and the loaded pack's language to the
-// two-letter code of the UiStrings table to use, and decides the first-boot
-// language picker. Pure C++, no Arduino (the native tests include it through
-// -Isrc). Design: docs/decisions.md.
+// two-letter code of the UiStrings table to use, the index of the table in use
+// for RTC memory, and decides the first-boot language picker. Pure C++, no
+// Arduino (the native tests include it through -Isrc). Design: docs/decisions.md.
+#include <cstdint>
 #include <cstring>
 
 namespace tgc {
@@ -16,6 +17,28 @@ enum UiLangPref : int {
     kUiLangFrench = 3,
     kUiLangPortuguese = 4,
 };
+
+// The UI language table in use, as a small index. The RTC memory of a deep
+// sleep keeps this (Power.cpp) so the "battery low" notice after a critical
+// wake is in the language the device was left in: the deck is not open yet on
+// that path, so Auto cannot follow it from the pack then.
+enum class UiLang : uint8_t { English, Spanish, French, Portuguese };
+
+constexpr UiLang uiLangOf(const char* code) {
+    return code && std::strcmp(code, "es") == 0   ? UiLang::Spanish
+           : code && std::strcmp(code, "fr") == 0 ? UiLang::French
+           : code && std::strcmp(code, "pt") == 0 ? UiLang::Portuguese
+                                                  : UiLang::English;
+}
+
+constexpr const char* uiLangCodeOf(UiLang lang) {
+    switch (lang) {
+        case UiLang::Spanish: return "es";
+        case UiLang::French: return "fr";
+        case UiLang::Portuguese: return "pt";
+        default: return "en";
+    }
+}
 
 // Returns "en", "es", "fr" or "pt". In Auto mode the pack language decides
 // ("es"/"fr"/"pt" select their table; anything else English). An explicit

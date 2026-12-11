@@ -273,7 +273,10 @@ void boot() {
         gBattWakeUsb = external;
 #endif
         if (!tgc::BatteryGuard::canResume(pct, external)) {
-            gUi = gSleepUiEs ? &kUiEs : &kUiEn;
+            // The language the device was left in. setUiForLang(nullptr) above
+            // is only a guess on this path: a deck in Auto mode is not open yet,
+            // so it would say English to a French or Portuguese reader.
+            setUiForLang(tgc::uiLangCodeOf(static_cast<tgc::UiLang>(gSleepUiLang)));
             showNotice(ui().batteryTitle, keysOr(ui().batteryHint, ui().batteryHintKeys),
                        tgc::theme::kWarn);
             delay(kBatteryNoticeMs);
