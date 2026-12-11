@@ -56,9 +56,12 @@ inline PackMemory packMemory() {
     return hasPsram() ? PackMemory::InMemoryOrStreamed : PackMemory::Streamed;
 }
 
-// The renderer's glyph cache: unbounded in PSRAM, else a budget of internal
-// heap (Renderer::begin()).
+// The renderer's cache of decoded small glyphs (sets 1-3): a byte budget in
+// PSRAM too, so a deck of many large glyphs cannot fill the memory (glyphs are
+// at most twice their set's px, docs/pack-format.md "Glyph limits"); the
+// least recently drawn go first. Renderer::begin().
+constexpr size_t kGlyphCacheBudgetPsram = 1024u * 1024u;
 constexpr size_t kGlyphCacheBudgetNoPsram = 16u * 1024u;
-inline size_t glyphCacheBudget() { return hasPsram() ? 0 : kGlyphCacheBudgetNoPsram; }
+inline size_t glyphCacheBudget() { return hasPsram() ? kGlyphCacheBudgetPsram : kGlyphCacheBudgetNoPsram; }
 
 }  // namespace tgc

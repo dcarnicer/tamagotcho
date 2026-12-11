@@ -29,10 +29,11 @@ class Renderer {
 public:
     ~Renderer() { end(); }
     // `pack` must outlive the renderer. `cacheBudget` 0: every decoded glyph
-    // of sets 1-3 is kept until end() (with PSRAM: a table of a pointer per
-    // glyph, and the bitmaps; a Joyo deck seen whole would hold 1.5 MB).
-    // Otherwise at most that many bytes of them, the least recently drawn
-    // going first, in at most kCacheSlots bitmaps (a board without PSRAM).
+    // of sets 1-3 is kept until end() (a table of a pointer per glyph, and the
+    // bitmaps; a Joyo deck seen whole would hold 1.5 MB). Otherwise at most
+    // that many bytes of them, the least recently drawn going first, in at
+    // most kCacheSlots bitmaps. The app always passes a budget
+    // (glyphCacheBudget()): a hostile deck could otherwise fill PSRAM.
     bool begin(const PackReader& pack, size_t cacheBudget = 0);
     void end();
     static constexpr int kCacheSlots = 96;
