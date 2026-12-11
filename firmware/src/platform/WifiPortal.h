@@ -388,10 +388,13 @@ private:
 
     // The body timer (POST /upload and POST /progress): one request at a time,
     // so one timer and one socket. bodyFd_ is the connection the timer shuts
-    // down, under bodyMux_ (the callback runs in the esp_timer task; the portal
+    // down, under bodyLock_ (the callback runs in the esp_timer task; the portal
     // lives as long as the firmware, so its handle is never freed under it).
+    // A mutex, not a spinlock: the callback holds it across shutdown(), so the
+    // server task cannot disarm and then close (and lwIP reuse) that descriptor
+    // while the callback is about to shut it down.
     esp_timer_handle_t bodyTimer_ = nullptr;
-    portMUX_TYPE bodyMux_ = portMUX_INITIALIZER_UNLOCKED;
+    SemaphoreHandle_t bodyLock_ = nullptr;
     int bodyFd_ = -1;
 
     Notice notice_ = Notice::None;

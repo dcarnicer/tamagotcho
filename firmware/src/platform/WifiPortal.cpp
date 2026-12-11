@@ -534,7 +534,8 @@ bool WifiPortal::startServer(const Hooks& hooks) {
     // The body timer (armBodyBudget()): created once and kept for the run. The
     // portal lives as long as the firmware, so a callback can never outlive the
     // object it is handed; end() only stops the timer.
-    if (!bodyTimer_) {
+    if (!bodyLock_) bodyLock_ = xSemaphoreCreateMutex();
+    if (!bodyTimer_ && bodyLock_) {
         const esp_timer_create_args_t args = {&WifiPortal::bodyBudgetExpired, this, ESP_TIMER_TASK,
                                               "portal-body", false};
         if (esp_timer_create(&args, &bodyTimer_) != ESP_OK) bodyTimer_ = nullptr;
@@ -661,6 +662,9 @@ bool WifiPortal::requestPermitted() {
 void WifiPortal::poll() {
     if (!active_ || !server_) return;
     server_->handleClient();
+    // A body is only read inside handleClient(): whatever ended it (a close
+    // the upload handlers never heard of included), its timer is over.
+    disarmBodyBudget();
     if (mode_ == Mode::Home) watchLink();
     // Stage a fetch for one loop iteration so the on-device screen can paint
     // "downloading..." before the (blocking) download starts.
@@ -1787,6 +1791,7 @@ void WifiPortal::serviceDownload(size_t done, size_t total) {
     dlServiceAt_ = now;
     touch();
     server_->handleClient();
+    disarmBodyBudget();  // as in poll()
 }
 
 // POST /getdecks, the setup-mode page's "Get decks on the device screen": the
@@ -1947,10 +1952,10 @@ void WifiPortal::refuseRequest(int status, const String& body) {
 // under its reader; shutting it down makes that read see EOF, and the server
 // closes it as usual.
 void WifiPortal::armBodyBudget() {
-    if (!bodyTimer_ || !server_) return;
-    portENTER_CRITICAL(&bodyMux_);
+    if (!bodyTimer_ || !bodyLock_ || !server_) return;
+    xSemaphoreTake(bodyLock_, portMAX_DELAY);
     bodyFd_ = server_->client().fd();
-    portEXIT_CRITICAL(&bodyMux_);
+    xSemaphoreGive(bodyLock_);
     esp_timer_stop(bodyTimer_);  // one body at a time; no-op when idle
     if (esp_timer_start_once(bodyTimer_, static_cast<uint64_t>(kBodyBudgetMs) * 1000u) != ESP_OK)
         Serial.printf("[wifi] no body timer: the upload budget is not enforced\n");
@@ -1958,23 +1963,29 @@ void WifiPortal::armBodyBudget() {
 
 void WifiPortal::disarmBodyBudget() {
     if (bodyTimer_) esp_timer_stop(bodyTimer_);
-    portENTER_CRITICAL(&bodyMux_);
+    if (!bodyLock_) return;
+    // Waits for a callback that is shutting the socket down: only then may the
+    // server task close the descriptor.
+    xSemaphoreTake(bodyLock_, portMAX_DELAY);
     bodyFd_ = -1;
-    portEXIT_CRITICAL(&bodyMux_);
+    xSemaphoreGive(bodyLock_);
 }
 
 // Runs in the esp_timer task when the body budget is spent (see kBodyBudgetMs).
-// It takes the socket and clears it under bodyMux_, so the server task can
-// disarm at any moment: whichever of the two takes it, only one shuts down a
-// socket that is still open (the timer is only armed while the server task is
-// inside this request's body).
+// It shuts the socket down while holding bodyLock_, which disarmBodyBudget()
+// takes before the server task can close it: the descriptor is still this
+// request's when it is shut down, never one lwIP has handed to a new
+// connection (a deck download's, say). The timer is only armed while the
+// server task is inside this request's body, and poll() disarms it after every
+// handleClient().
 void WifiPortal::bodyBudgetExpired(void* arg) {
     auto* self = static_cast<WifiPortal*>(arg);
-    portENTER_CRITICAL(&self->bodyMux_);
+    if (!self->bodyLock_) return;
+    xSemaphoreTake(self->bodyLock_, portMAX_DELAY);
     const int fd = self->bodyFd_;
     self->bodyFd_ = -1;
-    portEXIT_CRITICAL(&self->bodyMux_);
     if (fd >= 0) ::shutdown(fd, SHUT_RDWR);
+    xSemaphoreGive(self->bodyLock_);
 }
 
 // Aborts the upload in flight. Only the temp file is removed: the destination
