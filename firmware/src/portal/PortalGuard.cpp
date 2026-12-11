@@ -63,6 +63,9 @@ bool portalOriginAllowed(const char* origin, const char* referer, const char* co
 
 bool parsePortalUrl(const std::string& url, PortalUrl* out) {
     if (!out || !isHttpUrl(url)) return false;  // also refuses CR, LF, spaces and 0x7F
+    // Plain http only (docs/decisions.md): https:// to an arbitrary LAN host is
+    // untested on this flash and memory budget, and isHttpUrl() accepts both.
+    if (url.compare(0, 7, "http://") != 0) return false;
     PortalUrl u;
     const std::string rest = url.substr(7);  // past "http://"
     const size_t end = rest.find_first_of("/?#");
