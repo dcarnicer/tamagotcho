@@ -255,10 +255,18 @@ void drawIntroFrame() {
     presentKanjiFrame(l.px, l.py, l.pw, l.ph);
 }
 
+// Milliseconds between the loop's time `t` and a stamp from millis(), 0 when
+// the stamp is later in the same turn (a key is handled after drawScreen() has
+// stamped it): an unsigned difference would underflow and read as huge.
+uint32_t sinceMs(uint32_t t, uint32_t stamp) {
+    const int32_t d = static_cast<int32_t>(t - stamp);
+    return d > 0 ? static_cast<uint32_t>(d) : 0;
+}
+
 // Front press: the learner read it. The exposure is recorded (docs/srs.md §7:
 // a learning record, not an answer) and step 1 goes 3 items on.
 void introGoOn(uint32_t t) {
-    const uint32_t ms = t - gIntroShownAt;
+    const uint32_t ms = sinceMs(t, gIntroShownAt);
     if (gQueue.introduced(gIntro.cardIndex)) {
         const bool recorded = gSrs.introduce(gIntro.cp, gSrs.today());
         gSrs.addIntroMs(ms);
@@ -275,7 +283,7 @@ void introGoOn(uint32_t t) {
 // Side tap: "I know this one". The card is asked at once as an ordinary first
 // question (no steps); the intro's time still counts.
 void introKnown(uint32_t t) {
-    const uint32_t ms = t - gIntroShownAt;
+    const uint32_t ms = sinceMs(t, gIntroShownAt);
     if (gQueue.known(gIntro.cardIndex)) {
         gSrs.addIntroMs(ms);
         QLOG("I U+%04X known, %u ms\n", (unsigned)gIntro.cp, (unsigned)ms);
@@ -348,9 +356,14 @@ void introLoop(int a, int b, uint32_t t, bool down) {
     // The stroke animation, as on the detail card (page 1 only).
     if (gIntroPage == 0 && strokeAnimTick(t)) drawIntroFrame();
     // The guard: a press that went down inside it is dropped, up to its
-    // release (keys have no release here: those inside it are dropped).
-    if (down && t - gIntroGuardAt < kIntroGuardMs) gIntroGuardPress = true;
-    const bool guarded = gIntroGuardPress || t - gIntroGuardAt < kIntroGuardMs;
+    // release (keys have no release here: those inside it are dropped). A
+    // signed difference: a key handled after drawScreen() in this turn has
+    // t before the stamp, which is inside the guard, not past it.
+    if (down && static_cast<int32_t>(t - gIntroGuardAt) < static_cast<int32_t>(kIntroGuardMs))
+        gIntroGuardPress = true;
+    const bool guarded =
+        gIntroGuardPress ||
+        static_cast<int32_t>(t - gIntroGuardAt) < static_cast<int32_t>(kIntroGuardMs);
     if (!down) gIntroGuardPress = false;
     if (guarded || (!a && !b)) return;
     if (a == 1 || a == 2) {
