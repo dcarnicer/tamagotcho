@@ -1,28 +1,31 @@
 #pragma once
 // Minimal UTF-8 decoding and encoding. Invalid bytes decode to U+FFFD and
-// advance by one.
+// advance by one. An overlong form (C0 80, E0 80 80, F0 80 80 80: a code point
+// below the minimum of its length) is invalid too: it is one U+FFFD for the
+// whole sequence, never a NUL, so a string is not cut where it has no end.
 #include <cstdint>
 
 namespace tgc {
 
-// Decodes one code point at *p and advances *p. Returns 0 at NUL.
+// Decodes one code point at *p and advances *p. Returns 0 at NUL only.
 inline uint32_t utf8Next(const char** p) {
     const uint8_t* s = reinterpret_cast<const uint8_t*>(*p);
     uint8_t c = s[0];
     if (c == 0) return 0;
     uint32_t cp;
+    uint32_t min;  // the smallest code point this length may encode
     int n;
-    if (c < 0x80) { cp = c; n = 1; }
-    else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; }
-    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
-    else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; }
+    if (c < 0x80) { cp = c; n = 1; min = 0; }
+    else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; min = 0x80; }
+    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; min = 0x800; }
+    else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; min = 0x10000; }
     else { *p += 1; return 0xFFFD; }
     for (int i = 1; i < n; ++i) {
         if ((s[i] & 0xC0) != 0x80) { *p += i; return 0xFFFD; }
         cp = (cp << 6) | (s[i] & 0x3F);
     }
     *p += n;
-    return cp;
+    return cp < min ? 0xFFFD : cp;
 }
 
 // Encodes `cp` as UTF-8 into `out` (at least 5 bytes) and NUL-terminates it.
