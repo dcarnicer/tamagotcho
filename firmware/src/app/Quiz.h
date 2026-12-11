@@ -50,6 +50,13 @@ void showNextItem();
 // leaves an unanswered question as it is (only an intro is replaced): a
 // rebuild for New per day or a date set by hand, as before learning mode.
 void refreshAfterRebuild(Screen& s, bool keepQuestion = false);
+// A day rollover while the device stays awake (docs/srs.md section 5): on the
+// quiz or the done screen, rebuilds the queue when the SRS day is no longer the
+// one it was built on, then refreshes that screen (the new next item, or the
+// done screen with tomorrow's count). False when the day did not move or the
+// screen is not at a safe point (a revealed answer waits for its next item; an
+// open intro or detail card waits for showNextItem()).
+bool dayRolloverTick();
 bool questionCard(tgc::Card* out);
 void drawNoQuestion();
 

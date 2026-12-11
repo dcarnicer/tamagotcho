@@ -94,6 +94,13 @@ bool buildQuestion(const PackReader& pack, uint32_t cardIndex, QuizMode mode, Rn
                    ReadingKind readingKind = ReadingKind::None,
                    OnKana onKana = OnKana::Katakana);
 
+// True when buildQuestion() can build a question for the card in at least one
+// of the three modes: a never-seen kanji gets no intro card otherwise (it could
+// be introduced but never asked, leaving a due learning record forever).
+bool canAsk(const PackReader& pack, uint32_t cardIndex, Rng& rng,
+            ReadingKind readingKind = ReadingKind::None,
+            OnKana onKana = OnKana::Katakana);
+
 // Rewrites the options of a Reading question in `onKana`, as buildQuestion()
 // would have written them: the setting changed with the question on screen.
 // Questions of the other modes are left as they are.

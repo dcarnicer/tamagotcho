@@ -354,7 +354,10 @@ whole header, new bytes included). All 16 bytes are in use now.
 - **Review time.** `addReviewMs(ms)` adds to `review_ms` and saturates at
   `0xFFFFFFFF`. The app calls it once per answer with the same response time
   that graded it (question shown → the confirming press-down, minus the
-  per-tap allowance), so it is a pure UI measure, not a clock.
+  per-tap allowance), so it is a pure UI measure, not a clock. One answer
+  contributes at most 60 s (`kAnswerMsCap`, `addAnswerMs()`): a question left
+  on screen overnight on USB power is not eight hours of study. Grading still
+  uses the uncapped response time, so it is still Hard.
 - **Again answers.** `again_total` (u32 at 44) counts every Again answer next
   to `answered_total`, and only while that one still counts, so it never
   exceeds it. The **accuracy** shown on the statistics screen, the settings
@@ -588,6 +591,12 @@ use a **persisted, day-granular clock**:
   change; it never advances the day by itself. (An earlier "boot rule" advanced
   it on every boot that followed a session with answers; it inflated the
   schedule with every restart and was removed.)
+- **Rollover while awake.** The queue remembers the SRS day it was built on
+  (`Queue::dayChanged()`); the quiz and done screens check it every loop and
+  rebuild when it moved, so cards that became due at 04:00 are not left out
+  until the next menu action or reboot. A revealed answer or an open intro
+  card waits for its next item (the intro would be refused by a new queue),
+  and the next item then comes from the rebuilt queue.
 
 **Trade-off (explicit).** With deep sleep the day index follows wall time
 except across real power-offs, where it is only as good as the user's answer or
@@ -755,9 +764,14 @@ list. Rebuilt on boot and on every pack change.
    cap is per deck, as in Anki: another deck's new cards do not use it up, and
    a card two decks share counts in both. (The header's `new_introduced_*`
    counter is still kept but no longer drives the queue.) Reviews are not capped in a
-   day; the session as a whole has a soft `session_cap = 200`. With learning
-   mode on (8 below) each new card is an intro item, and the cap counts it with
-   the steps it will add (1 + 2), so the session's screens stay within it.
+   day; the session as a whole has a soft `session_cap = 200`. When the queue
+   runs out while more cards are due (the cap, or a day that moved since the
+   build), the app rebuilds it once -- with the study-more override in force
+   but granting no extra new cards -- and continues, so the cap only bounds one
+   rebuild's items and the session bar, never which cards are reachable. With
+   learning mode on (8 below) each new card is an intro item, and the cap
+   counts it with the steps it will add (1 + 2), so the session's screens stay
+   within it.
 4. **Interleaving the three question types.** State is per card, so the mode is
    chosen when the item is served, not scheduled. For each item pick, among the
    modes this card can be asked (`buildQuestion`'s existing fallbacks), the one

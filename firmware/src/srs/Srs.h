@@ -10,6 +10,15 @@ namespace tgc {
 // grade indices used by the formulas.
 enum class Grade : uint8_t { Again = 1, Hard = 2, Good = 3 };
 
+// The stored `slow_ms` value that turns Hard off (docs/srs.md section 3): a
+// correct answer is then always Good, however long it took.
+constexpr uint16_t kSlowMsOff = 0xFFFF;
+
+// The grade for one answer: Again on a miss, otherwise Hard when the response
+// took at least `slowMs` milliseconds, Good when it was faster. `slowMs ==
+// kSlowMsOff` disables Hard.
+Grade gradeFor(bool correct, uint32_t responseMs, uint16_t slowMs);
+
 // Per-card memory state: stability S in days (how long 90% retention lasts)
 // and difficulty D in [1, 10] (how hard the card is).
 struct Memory {

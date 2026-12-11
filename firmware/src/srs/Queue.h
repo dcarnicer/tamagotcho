@@ -67,6 +67,11 @@ public:
     // Pops the next item (and chooses its mode). False when the queue is done.
     bool next(QueueItem* out);
 
+    // True when the SRS day moved since the queue was built (a rollover while
+    // the device stays awake, docs/srs.md section 5): the app rebuilds then, so
+    // newly due cards are not left out. False before the first rebuild().
+    bool dayChanged() const { return srs_ && srs_->today() != buildDay_; }
+
     // Items left, including pending relearn pushes, and the learning steps the
     // intros and steps still to come will add (those of the item on screen
     // too), so the count does not jump up after each intro.
@@ -118,6 +123,7 @@ private:
     size_t answered_ = 0;             // items done since rebuild()
     std::vector<uint8_t> seen_;      // per card index: already scheduled
     std::vector<uint8_t> relearned_;  // per card index: relearn pushes so far
+    uint16_t buildDay_ = 0;           // the SRS day of the last rebuild()
     int prevMode_ = -1;               // mode of the last served question
     Item cur_;                        // the last item next() served (a fixed mode as served)
     bool open_ = false;               // cur_ waits for answered(), introduced() or known()

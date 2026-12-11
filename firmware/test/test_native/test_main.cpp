@@ -1096,6 +1096,39 @@ void test_quiz_unavailable_and_tiny() {
     TEST_ASSERT_FALSE(buildQuestion(r, 7, QuizMode::Meaning, rng, &q));
 }
 
+void test_can_ask_requires_a_question() {
+    // A one-card deck: no second option in any mode.
+    std::vector<CardSpec> one = {{0x65E5, "day", "ニチ", "ひ", {}}};
+    std::vector<GlyphSpec> gl = {{0, 0x65E5, 4, 4}, {1, 0x65E5, 4, 4}};
+    auto b1 = makePack(one, gl);
+    MemorySource s1(b1);
+    PackReader r1;
+    TEST_ASSERT_EQUAL(PackError::Ok, r1.open(s1, defaultAllocator(), gPackMem));
+    XorShiftRng rng(7);
+    TEST_ASSERT_FALSE(canAsk(r1, 0, rng));
+
+    // Two cards that share their only gloss and reading: every mode runs out
+    // of a distinct second option.
+    std::vector<CardSpec> same = {{0x65E5, "same", "ニチ", ""}, {0x6708, "same", "ニチ", ""}};
+    std::vector<GlyphSpec> gl2 = {{0, 0x65E5, 4, 4}, {1, 0x65E5, 4, 4},
+                                  {0, 0x6708, 4, 4}, {1, 0x6708, 4, 4}};
+    auto b2 = makePack(same, gl2);
+    MemorySource s2(b2);
+    PackReader r2;
+    TEST_ASSERT_EQUAL(PackError::Ok, r2.open(s2, defaultAllocator(), gPackMem));
+    TEST_ASSERT_FALSE(canAsk(r2, 0, rng));
+
+    // A card with a reading only can still be asked (its reading).
+    std::vector<CardSpec> mixed = {{0x65E5, "", "ニチ", ""}, {0x6708, "month", "ゲツ", "つき"}};
+    std::vector<GlyphSpec> gl3 = {{0, 0x65E5, 4, 4}, {1, 0x65E5, 4, 4},
+                                  {0, 0x6708, 4, 4}, {1, 0x6708, 4, 4}};
+    auto b3 = makePack(mixed, gl3);
+    MemorySource s3(b3);
+    PackReader r3;
+    TEST_ASSERT_EQUAL(PackError::Ok, r3.open(s3, defaultAllocator(), gPackMem));
+    TEST_ASSERT_TRUE(canAsk(r3, 0, rng));
+}
+
 void test_quiz_meaning_gloss_collisions() {
     // Cards whose first meaning is "day" must never be offered for 日 ("day"):
     // two options would both be correct.
@@ -2229,6 +2262,7 @@ void runPackTests() {
     RUN_TEST(test_quiz_on_kana);
     RUN_TEST(test_quiz_options_differ_in_either_script);
     RUN_TEST(test_quiz_unavailable_and_tiny);
+    RUN_TEST(test_can_ask_requires_a_question);
     RUN_TEST(test_quiz_meaning_gloss_collisions);
     RUN_TEST(test_quiz_meaning_to_kanji_excludes_cards_with_the_prompt);
     RUN_TEST(test_mini_v1_fixture);
