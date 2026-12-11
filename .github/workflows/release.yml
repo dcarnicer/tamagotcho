@@ -1,9 +1,12 @@
 name: Release
 
-# Tags publish automatically. A manual run is for a dry run or for rebuilding a
-# release without moving the tag. Firmware releases carry no packs: the decks
-# live in their own `decks-v<pack format version>` release, published by
-# decks.yml and never marked "latest" (docs/decisions.md, 2026-10-18).
+# Tags publish automatically. A manual run is a dry run unless `publish` is on:
+# it builds and checks the images and keeps them as workflow artifacts, so a
+# test build never becomes "latest" (every device reads the update manifest
+# from releases/latest). Turn `publish` on to rebuild a release without moving
+# the tag. Firmware releases carry no packs: the decks live in their own
+# `decks-v<pack format version>` release, published by decks.yml and never
+# marked "latest" (docs/decisions.md, 2026-10-18).
 on:
   push:
     tags: ["v*"]
@@ -13,10 +16,15 @@ on:
         description: "Release tag, vMAJOR.MINOR.PATCH (e.g. v0.7.0)"
         required: true
         type: string
+      publish:
+        description: "Publish the GitHub release (off: build, check and keep the images as a workflow artifact only)"
+        type: boolean
+        default: false
 
-# Releases are not cancelled by a newer run of the same ref.
+# One run per release tag at a time: a tag push and a manual run for the same
+# tag must not publish at once. Releases are not cancelled by a newer run.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 # Least privilege by default; only the publish job asks for contents: write.
@@ -29,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
       decks_catalog: ${{ steps.decks.outputs.catalog }}
     steps:
       # Get decks reads the decks release named in the firmware's default
@@ -65,8 +74,16 @@ jobs:
             echo "error: release tag must be vMAJOR.MINOR.PATCH (got '$tag')" >&2
             exit 1
           fi
+          # An existing tag is built from the commit it names, so the images
+          # and the version string belong to that tag. A new tag is created at
+          # this run's commit (the release job's --target), so build that.
+          ref=""
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            ref="refs/tags/$tag"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "resolved release tag: $tag"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "resolved release tag: $tag (build ref: ${ref:-$GITHUB_SHA})"
 
   firmware:
     name: Firmware (${{ matrix.name }})
@@ -98,7 +115,11 @@ jobs:
     env:
       TGC_VERSION: ${{ needs.resolve.outputs.tag }}
     steps:
+      # An existing tag builds from the tag, not from the ref that dispatched
+      # the run; a new tag is created at this run's commit.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
@@ -228,20 +249,18 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  release:
-    name: Publish GitHub release
+  # Runs on a dry run too, so a manual run catches an image that outgrew its
+  # app slot before anyone tags or publishes it.
+  manifest:
+    name: Firmware manifest and app slot check
     needs: [resolve, firmware]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      # The release's "What's new": docs/releases/<tag>.md when there is one;
-      # the manifest's script, platformio.ini and the partition tables.
+      # The manifest's script, platformio.ini and the partition tables.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
           sparse-checkout: |
-            docs/releases
-            docs/images
             firmware/platformio.ini
             firmware/partitions
             tools/release
@@ -251,6 +270,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: firmware-*
           merge-multiple: true
 
       # tamagotcho-firmware.txt, the manifest the devices read from
@@ -265,12 +285,44 @@ jobs:
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
+          mkdir -p manifest
           python3 repo/tools/release/firmware_manifest.py --version "$TAG" \
             --project repo/firmware --dist dist \
             --m5stack-ota "dist/tamagotcho-${TAG#v}-ota.bin" \
             --alias sticks3 --alias cardputer-adv \
-            --out dist/tamagotcho-firmware.txt
-          cat dist/tamagotcho-firmware.txt
+            --out manifest/tamagotcho-firmware.txt
+          cat manifest/tamagotcho-firmware.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-manifest
+          path: manifest/tamagotcho-firmware.txt
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: [resolve, firmware, manifest]
+    # A tag push publishes; a manual run is a dry run unless asked to publish.
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The release's "What's new": docs/releases/<tag>.md when there is one.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
+          sparse-checkout: |
+            docs/releases
+            docs/images
+          sparse-checkout-cone-mode: false
+          path: repo
+
+      # The images, and tamagotcho-firmware.txt from the manifest job.
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Checksums
         run: |
@@ -278,9 +330,10 @@ jobs:
 
       - name: Write release notes
         env:
+          TAG: ${{ needs.resolve.outputs.tag }}
           DECKS_CATALOG: ${{ needs.resolve.outputs.decks_catalog }}
         run: |
-          tag="${{ needs.resolve.outputs.tag }}"
+          tag="$TAG"
           whatsnew="repo/docs/releases/${tag}.md"
           {
           cat <<MD
@@ -394,5 +447,8 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" --title "Tamagotcho ${TAG}" --notes-file notes.md dist/*
+            # A new tag is created at the commit the images were built from
+            # (the resolve job's ref), never at the default branch head.
+            gh release create "$TAG" --title "Tamagotcho ${TAG}" \
+              --target "$GITHUB_SHA" --notes-file notes.md dist/*
           fi
