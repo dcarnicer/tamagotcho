@@ -313,6 +313,9 @@ void boot() {
         gSrs.beginSession();
         applySleepTime();
         firmwareRollbackNotice();
+        // The boot (a card move, the rollback notice) may have outlasted the
+        // dim timeout: the first screen gets the full idle time.
+        gLastInputAt = millis();
         if (tgc::firstBootLangPicker(uiPrefStored, !gPacks.empty())) {
             Serial.println("ui: first boot, asking for the language");
             openFirstLang();
@@ -371,6 +374,7 @@ void boot() {
         // because advancing the day can make reviews due. A real time applied
         // earlier in this boot (applyWallClock) already answered it. Meanwhile
         // the home Wi-Fi, if saved, may answer it with the network time.
+        gLastInputAt = millis();
         dateSyncBegin();
         openDate(Screen::Quiz);
         return;
@@ -378,12 +382,14 @@ void boot() {
     // Once a day (or a week on battery): check the catalog for newer builds of
     // the installed decks before the first question (docs/deck-updates.md).
     if (updateCheckDue()) {
+        gLastInputAt = millis();
         openUpdateCheck();
         return;
     }
     // A newer firmware a previous session found; the update check above shows
     // it when it finds one.
     firmwareUpdateNotice();
+    gLastInputAt = millis();
     showNextItem();
 }
 

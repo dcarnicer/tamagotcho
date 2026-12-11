@@ -140,6 +140,9 @@ void updateCheckRead() {
     firmwareAfterCatalog(c.fetch);
     netRadioOff();
     gSwallowInput = true;
+    // The blocking read may have outlasted the dim timeout: the result screen
+    // gets the full idle time to be read.
+    gLastInputAt = millis();
     char title[48], detail[96];
     if (catalogFailure(c, url, title, sizeof title, detail, sizeof detail)) {
         snprintf(gUpdateErr, sizeof gUpdateErr, "%s", title);
