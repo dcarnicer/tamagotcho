@@ -164,6 +164,61 @@ void test_repeat_across_the_millis_wrap() {
     TEST_ASSERT_EQUAL(Key::Down, r.poll(t0 + kKeyRepeatDelayMs));  // wrapped past 0
 }
 
+// The board's event queue (ui/KeyInput.h): a bounded FIFO, oldest first.
+void test_key_queue_is_fifo_and_empty_when_drained() {
+    KeyEventQueue q;
+    KeyEvent e;
+    TEST_ASSERT_FALSE(q.pop(&e));
+    TEST_ASSERT_EQUAL(0, q.size());
+    q.push(KeyEvent{Key::Down, true});
+    q.push(KeyEvent{Key::Down, false});
+    q.push(KeyEvent{Key::Enter, true});
+    TEST_ASSERT_EQUAL(3, q.size());
+    TEST_ASSERT_TRUE(q.pop(&e));
+    TEST_ASSERT_EQUAL(Key::Down, e.key);
+    TEST_ASSERT_TRUE(e.down);
+    TEST_ASSERT_TRUE(q.pop(&e));
+    TEST_ASSERT_EQUAL(Key::Down, e.key);
+    TEST_ASSERT_FALSE(e.down);
+    TEST_ASSERT_TRUE(q.pop(&e));
+    TEST_ASSERT_EQUAL(Key::Enter, e.key);
+    TEST_ASSERT_TRUE(e.down);
+    TEST_ASSERT_FALSE(q.pop(&e));
+}
+
+// A full queue drops its oldest event but always delivers the Key::None "every
+// key is up" marker before the new event: a lost release must not leave an
+// arrow repeating forever (the 4 s waitNotice() loop drains nothing).
+void test_a_full_queue_always_delivers_the_all_keys_up_marker() {
+    KeyEventQueue q;
+    for (int i = 0; i < KeyEventQueue::kCapacity; ++i) q.push(KeyEvent{Key::Right, true});
+    // Three events arrive while it is still full; each push drops two of the
+    // oldest events (making room for its marker and itself).
+    q.push(KeyEvent{Key::Right, false});
+    q.push(KeyEvent{Key::Up, true});
+    q.push(KeyEvent{Key::Up, false});
+    TEST_ASSERT_EQUAL(KeyEventQueue::kCapacity, q.size());
+
+    KeyEvent e, last{};
+    int n = 0, markers = 0, firstMarker = -1;
+    bool sawNewest = false;
+    while (q.pop(&e)) {
+        if (e.key == Key::None && !e.down) {
+            if (firstMarker < 0) firstMarker = n;
+            ++markers;
+        }
+        last = e;
+        sawNewest = sawNewest || (e.key == Key::Up && !e.down);
+        ++n;
+    }
+    TEST_ASSERT_EQUAL(KeyEventQueue::kCapacity, n);
+    TEST_ASSERT_EQUAL(3, markers);
+    TEST_ASSERT_TRUE(firstMarker > 0);  // the retained events come first
+    TEST_ASSERT_TRUE(sawNewest);        // and the newest event is still delivered
+    TEST_ASSERT_EQUAL(Key::Up, last.key);
+    TEST_ASSERT_FALSE(last.down);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_every_matrix_key_lands_once_on_the_grid);
@@ -175,5 +230,7 @@ int main(int, char**) {
     RUN_TEST(test_a_late_poll_never_bursts);
     RUN_TEST(test_only_arrows_repeat_and_the_last_key_wins);
     RUN_TEST(test_repeat_across_the_millis_wrap);
+    RUN_TEST(test_key_queue_is_fifo_and_empty_when_drained);
+    RUN_TEST(test_a_full_queue_always_delivers_the_all_keys_up_marker);
     return UNITY_END();
 }

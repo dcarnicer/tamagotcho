@@ -63,22 +63,9 @@ uint32_t gKbdPolledAt = 0;
 uint64_t gKeysDown[2] = {0, 0};
 
 // The key events update() read, for nextKeyEvent().
-constexpr int kQueueLen = 16;
-KeyEvent gQueue[kQueueLen];
-int gQueueHead = 0, gQueueCount = 0;
+KeyEventQueue gQueue;
 
-void push(const KeyEvent& e) {
-    if (gQueueCount == kQueueLen) {
-        // Full: the oldest event goes, and the main loop hears that events
-        // were lost (every key up) rather than seeing a press without release.
-        gQueueHead = (gQueueHead + 1) % kQueueLen;
-        --gQueueCount;
-        gQueue[(gQueueHead + gQueueCount) % kQueueLen] = KeyEvent{Key::None, false};
-        return;
-    }
-    gQueue[(gQueueHead + gQueueCount) % kQueueLen] = e;
-    ++gQueueCount;
-}
+void push(const KeyEvent& e) { gQueue.push(e); }
 
 bool tcaWrite(uint8_t reg, uint8_t v) { return M5.In_I2C.writeRegister8(kTcaAddr, reg, v, kTcaFreq); }
 bool tcaRead(uint8_t reg, uint8_t* v) { return M5.In_I2C.readRegister(kTcaAddr, reg, v, 1, kTcaFreq); }
@@ -210,13 +197,7 @@ bool sdPins(SdPins* out) {
     return true;
 }
 
-bool nextKeyEvent(KeyEvent* out) {
-    if (gQueueCount == 0) return false;
-    *out = gQueue[gQueueHead];
-    gQueueHead = (gQueueHead + 1) % kQueueLen;
-    --gQueueCount;
-    return true;
-}
+bool nextKeyEvent(KeyEvent* out) { return gQueue.pop(out); }
 
 lgfx::LGFX_Device& display() { return M5.Display; }
 int width() { return M5.Display.width(); }
