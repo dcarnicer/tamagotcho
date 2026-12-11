@@ -13,6 +13,7 @@
 #include "app/Power.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "board/Board.h"
 #include "ota/Manifest.h"
@@ -325,10 +326,7 @@ void installOffer() {
         return;
     }
     // The boot slot is the new image now: save the progress and restart into it.
-    if (gDirty || gSrsLoaded) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    saveProgress(millis());
     netRadioOff();
     gStep = Step::Restarting;
     drawScreen();

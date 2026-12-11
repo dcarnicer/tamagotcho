@@ -92,6 +92,7 @@ an anonymous namespace.
 | `Wifi`        | The Wi-Fi screen, the portal's two modes, the boot-time upload screen's portal, the portal's hooks (`kPortalHooks`) |
 | `WifiMenu`    | Settings › Wi-Fi and the home network test |
 | `Progress`    | A deck deleted from the portal with its progress, a restore from the portal, Settings › Study › Delete progress |
+| `SrsSave`     | The SRS state file's one save path: every flush point saves through `saveProgress()` (docs/srs.md §4), which keeps the answers pending when the write fails and backs the loop's flush off for 120 s, writes nothing over a file the store failed to load, and says when the microSD card's copy may be refreshed (docs/microsd.md D3) |
 | `Clock`       | The SRS day as a date, the time zone, a real time from the phone or NTP, the boot-time network date |
 | `DateScreens` | The date stepper, Settings › Device › Date and the zone list |
 | `Power`       | The dim, the idle and explicit sleep, the wake, the critical-battery guard, the time slept, the CPU clocks, the battery test log |

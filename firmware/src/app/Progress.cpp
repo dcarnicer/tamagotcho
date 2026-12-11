@@ -15,6 +15,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "pack/PackReader.h"
 #include "platform/FsPackSource.h"
@@ -32,17 +33,6 @@ namespace app {
 // --- Deleting progress (docs/srs.md section 2.1) ----------------------------
 
 namespace {
-
-// Writes the state file through the safe path (temp + rename). False when it
-// failed; the answers not yet saved then stay counted for the next flush.
-bool saveProgress() {
-    if (!gSrs.save(gSrsIo)) {
-        Serial.printf("srs: save failed\n");
-        return false;
-    }
-    gDirty = 0;
-    return true;
-}
 
 // The code points of the pack at `path`, sorted and unique. False when it does
 // not read: its kanji are then unknown, which is not the same as an empty deck.
@@ -114,10 +104,10 @@ bool portalDeleteDeck(const char* path, uint32_t* forgotten) {
                       "forgotten\n", path);
     const std::vector<uint32_t> gone = tgc::forgetOnDelete(deck, keep, keepComplete);
     const size_t n = gSrs.forget(gone.data(), gone.size());
-    const bool saved = n == 0 || saveProgress();
+    const bool saved = n == 0 || saveProgress(millis());
     closePackIfLoaded(p);  // LittleFS will not remove an open file
     const bool removed = tgc::storage::removeFile(p);
-    if (!saved) saveProgress();
+    if (!saved) saveProgress(millis());
     Serial.printf("delete %s: %s; progress of %u of its %u kanji forgotten, %u kanji left\n",
                   path, removed ? "ok" : "failed", (unsigned)n, (unsigned)deck.size(),
                   (unsigned)gSrs.count());
@@ -158,7 +148,7 @@ bool portalRestoreProgress(const char* tmpPath) {
     const String displaced = first ? safety : undo;
 
     // Persist the answers not yet flushed before they can be displaced.
-    if (!saveProgress()) return false;
+    if (!saveProgress(millis())) return false;
 
     // Keep the live file. An old copy at the displaced name is this file's: the
     // safety copy is replaced only by the first restore since boot.
@@ -393,7 +383,7 @@ void applyReset() {
         n = gSrs.forget(gResetCps.data(), gResetCps.size());
         snprintf(gMenuNote, sizeof gMenuNote, ui().resetDoneFmt, (unsigned)n);
     }
-    saveProgress();
+    saveProgress(millis());
     Serial.printf("progress: %s: %u kanji forgotten, %u left, %u answers\n",
                   gResetAll ? "everything" : gCurrentPack.c_str(), (unsigned)n,
                   (unsigned)gSrs.count(), (unsigned)gSrs.answeredTotal());

@@ -14,6 +14,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/Wifi.h"
 #include "app/WifiMenu.h"
@@ -122,13 +123,12 @@ void armSleep() {
 // not written, so a damaged file (and its .bak) stays on disk. With a microSD
 // card mounted, the card gets a copy of the state file then
 // (/tamagotcho/progress.bin, docs/microsd.md D3): a recent backup a computer
-// can read and the portal can restore.
+// can read and the portal can restore -- but only of a file the store loaded
+// or wrote, never of a damaged one it left alone, which would replace the
+// card's last good backup.
 void saveAndRadiosOff() {
-    if (gDirty || gSrsLoaded) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
-    tgc::storage::writeProgressCopy();
+    saveProgress(millis());
+    if (srsFileIsGood()) tgc::storage::writeProgressCopy();
     if (gPortal.active()) {
         gPortal.end();
         setCpuFrequencyMhz(kCpuMhz);
