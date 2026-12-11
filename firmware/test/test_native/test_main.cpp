@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include <dirent.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -2015,6 +2017,211 @@ void test_streamed_string_cache_and_pool_end() {
     }
 }
 
+// ------------------------------------------ hostile-pack limits (open() refuses)
+// Each limit of docs/pack-format.md ("Limits", "Glyph limits", "Placement and
+// count") refused at open(), in both table modes, by a pack that breaks only
+// that rule. The real packs below must all open.
+
+// Entry offset of glyph (set, cp) in the glyph table, 0 if absent.
+size_t glyphEntryOff(const std::vector<uint8_t>& b, uint8_t set, uint32_t cp) {
+    const uint32_t off = rd32le(b, 20), n = rd32le(b, 12);
+    for (uint32_t i = 0; i < n; ++i) {
+        const size_t e = off + i * 16u;
+        if (b[e + 4] == set && rd32le(b, e) == cp) return e;
+    }
+    return 0;
+}
+
+// Opens `b` in both table modes; each must give `want`.
+void expectOpenBoth(const std::vector<uint8_t>& b, PackError want) {
+    for (PackMemory m : {PackMemory::InMemory, PackMemory::Streamed}) {
+        MemorySource src(b);
+        PackReader r;
+        TEST_ASSERT_EQUAL(want, r.open(src, defaultAllocator(), m));
+        TEST_ASSERT_EQUAL(want == PackError::Ok, r.isOpen());
+    }
+}
+
+// makePack's header has large 32, small 16 and text 12 px, and option_px 0: set 3
+// is judged against the text px.
+void test_rejects_oversized_glyphs() {
+    struct Case {
+        uint8_t set;
+        uint32_t cp;
+        uint8_t w, h;
+        bool ok;
+    };
+    const Case cases[] = {
+        {0, 0x7000, 64, 64, true},  {0, 0x7000, 65, 1, false}, {0, 0x7000, 1, 65, false},
+        {1, 0x7000, 32, 32, true},  {1, 0x7000, 33, 1, false},
+        {2, 'Z', 24, 24, true},     {2, 'Z', 25, 1, false},
+        {3, 'Z', 24, 24, true},     {3, 'Z', 25, 1, false},
+    };
+    for (const Case& c : cases) {
+        std::vector<GlyphSpec> g = someGlyphs();
+        g.push_back({c.set, c.cp, c.w, c.h});
+        expectOpenBoth(makePack(sixCards(), g, {}, 2), c.ok ? PackError::Ok : PackError::BadTable);
+    }
+}
+
+void test_glyph_data_off_rules() {
+    // A raw glyph with pixels keeps its bitmap in the glyph bitmap section.
+    auto b = makePack(sixCards(), someGlyphs(), {}, 2);
+    const size_t e = glyphEntryOff(b, 0, 0x4E2D);
+    TEST_ASSERT_NOT_EQUAL(0u, e);
+    put32(b, e + 12, 0);
+    expectOpenBoth(b, PackError::BadTable);
+    // A glyph without pixels may point anywhere inside the file.
+    auto c = makePack(sixCards(), someGlyphs(), {}, 2);
+    const size_t sp = glyphEntryOff(c, 2, ' ');
+    TEST_ASSERT_NOT_EQUAL(0u, sp);
+    put32(c, sp + 12, 0);
+    expectOpenBoth(c, PackError::Ok);
+}
+
+void test_stroke_count_and_placement_limits() {
+    // 255 strokes is the most a card may have; 256 are refused.
+    std::vector<std::vector<StrokeSpec>> st(sixCards().size());
+    st[0].assign(255, StrokeSpec{1, 1, 1, 1});
+    expectOpenBoth(makePack(sixCards(), someGlyphs(), st, 2), PackError::Ok);
+    st[0].push_back(StrokeSpec{1, 1, 1, 1});
+    expectOpenBoth(makePack(sixCards(), someGlyphs(), st, 2), PackError::BadTable);
+
+    // Blocks in card order, none shared or overlapping.
+    std::vector<std::vector<StrokeSpec>> two(sixCards().size());
+    two[0] = {{5, 4, 8, 3}, {6, 8, 3, 9}};
+    two[2] = {{1, 1, 4, 4}};
+    const auto good = makePack(sixCards(), someGlyphs(), two, 2);
+    expectOpenBoth(good, PackError::Ok);
+    const uint32_t base = rd32le(good, 60);  // card 2's index entry is base + 8
+    const uint32_t blk0 = rd32le(good, base);
+    {  // card 2 shares card 0's block
+        auto b = good;
+        put32(b, base + 8, blk0);
+        expectOpenBoth(b, PackError::BadTable);
+    }
+    {  // card 2's block starts inside card 0's
+        auto b = good;
+        put32(b, base + 8, blk0 + 4);
+        expectOpenBoth(b, PackError::BadTable);
+    }
+}
+
+// The walk over a card's strokes (strokeAt() remembers the last one) must give
+// what a random access gives.
+void test_stroke_walk_matches_random_access() {
+    std::vector<std::vector<StrokeSpec>> st(sixCards().size());
+    for (int k = 0; k < 200; ++k)
+        st[0].push_back({static_cast<uint8_t>(k % 7), 1, static_cast<uint8_t>(1 + k % 16),
+                         static_cast<uint8_t>(1 + k % 3)});
+    const auto b = makePack(sixCards(), someGlyphs(), st, 2);
+    MemorySource src(b);
+    PackReader r;
+    TEST_ASSERT_EQUAL(PackError::Ok, r.open(src, defaultAllocator(), gPackMem));
+    std::vector<uint32_t> offs;
+    std::vector<uint32_t> sizes;
+    for (uint16_t i = 0; i < 200; ++i) {
+        Stroke s;
+        TEST_ASSERT_TRUE(r.strokeAt(0, i, &s));
+        offs.push_back(s.dataOff);
+        sizes.push_back(static_cast<uint32_t>(PackReader::strokeBitmapSize(s)));
+    }
+    for (size_t i = 1; i < offs.size(); ++i) TEST_ASSERT_EQUAL_UINT32(offs[i - 1] + sizes[i - 1], offs[i]);
+    // Backwards (each call starts over) and again: the same answers.
+    for (int i = 199; i >= 0; --i) {
+        Stroke s;
+        TEST_ASSERT_TRUE(r.strokeAt(0, static_cast<uint16_t>(i), &s));
+        TEST_ASSERT_EQUAL_UINT32(offs[i], s.dataOff);
+    }
+    for (uint16_t i = 100; i < 105; ++i) {
+        Stroke s;
+        TEST_ASSERT_TRUE(r.strokeAt(0, i, &s));
+        TEST_ASSERT_EQUAL_UINT32(offs[i], s.dataOff);
+        TEST_ASSERT_TRUE(r.strokeAt(0, i, &s));
+        TEST_ASSERT_EQUAL_UINT32(offs[i], s.dataOff);
+    }
+}
+
+// A string is at most 1024 bytes: whole in memory, cut when streamed, never
+// inside a UTF-8 character.
+void test_streamed_strings_are_cut_at_1024() {
+    const std::string longStr(1500, 'a');
+    std::vector<CardSpec> cs = {{0x65E5, longStr.c_str(), "ニチ", "ひ", {}, {}}};
+    const auto b = makePack(cs, cardGlyphs(cs));
+    for (PackMemory m : {PackMemory::InMemory, PackMemory::Streamed}) {
+        MemorySource src(b);
+        PackReader r;
+        TEST_ASSERT_EQUAL(PackError::Ok, r.open(src, defaultAllocator(), m));
+        Card c;
+        TEST_ASSERT_TRUE(r.card(0, &c));
+        TEST_ASSERT_EQUAL(m == PackMemory::InMemory ? 1500u : 1024u, std::strlen(c.meanings));
+    }
+    // 1023 bytes, then a three-byte 日 that the cap splits: the 日 is dropped.
+    const std::string cut = std::string(1023, 'a') + "日";
+    cs[0].mean = cut.c_str();
+    const auto b2 = makePack(cs, cardGlyphs(cs));
+    MemorySource src(b2);
+    PackReader r;
+    TEST_ASSERT_EQUAL(PackError::Ok, r.open(src, defaultAllocator(), PackMemory::Streamed));
+    Card c;
+    TEST_ASSERT_TRUE(r.card(0, &c));
+    TEST_ASSERT_EQUAL_STRING(std::string(1023, 'a').c_str(), c.meanings);
+}
+
+void test_utf8_overlong_forms_are_invalid() {
+    // Each overlong form is one U+FFFD for the whole sequence, never a NUL: the
+    // text after it is still read.
+    const std::string over[] = {"\xC0\x80", "\xE0\x80\x80", "\xF0\x80\x80\x80",
+                                "\xE0\x9F\xBF", "\xF0\x8F\xBF\xBF", "\xC1\xBF"};
+    for (const std::string& s : over) {
+        const std::string str = s + "A";
+        const char* p = str.c_str();
+        TEST_ASSERT_EQUAL_HEX32(0xFFFD, utf8Next(&p));
+        TEST_ASSERT_EQUAL_HEX32('A', utf8Next(&p));
+        TEST_ASSERT_EQUAL_HEX32(0, utf8Next(&p));
+    }
+    // A string that is only an overlong NUL ends after the U+FFFD, at its NUL.
+    const std::string lone("\xC0\x80", 2);
+    const char* q = lone.c_str();
+    TEST_ASSERT_EQUAL_HEX32(0xFFFD, utf8Next(&q));
+    TEST_ASSERT_EQUAL('\0', *q);
+    // The shortest form of each length is a character.
+    const char* p = "\xC2\x80";
+    TEST_ASSERT_EQUAL_HEX32(0x80, utf8Next(&p));
+    p = "\xE0\xA0\x80";
+    TEST_ASSERT_EQUAL_HEX32(0x800, utf8Next(&p));
+    p = "\xF0\x90\x80\x80";
+    TEST_ASSERT_EQUAL_HEX32(0x10000, utf8Next(&p));
+}
+
+// Every pack in the build output, the fixtures and the firmware's data opens,
+// in both modes. Packs that are not there are skipped.
+void test_every_real_pack_opens() {
+    int opened = 0;
+    // Plus $TGC_PACK_DIR, e.g. a published decks release downloaded somewhere.
+    const char* extra = std::getenv("TGC_PACK_DIR");
+    for (const char* dir : {"../tools/pack-builder/out", "../tools/pack-builder/fixtures",
+                            "../firmware/data/packs", extra && *extra ? extra : ""}) {
+        if (!*dir) continue;
+        DIR* d = opendir(dir);
+        if (!d) continue;
+        while (const dirent* e = readdir(d)) {
+            const std::string name = e->d_name;
+            if (name.size() < 5 || name.compare(name.size() - 4, 4, ".tgc") != 0) continue;
+            const std::string path = std::string(dir) + "/" + name;
+            for (PackMemory m : {PackMemory::InMemory, PackMemory::Streamed}) {
+                StdioSource src(path.c_str());
+                if (!src.ok()) continue;
+                PackReader r;
+                TEST_ASSERT_EQUAL_MESSAGE(PackError::Ok, r.open(src, defaultAllocator(), m), path.c_str());
+                ++opened;
+            }
+        }
+        closedir(d);
+    }
+    if (opened == 0) TEST_IGNORE_MESSAGE("no .tgc packs found");
+}
+
 void setUp() {}
 void tearDown() {}
 
@@ -2308,8 +2515,15 @@ int main() {
     RUN_TEST(test_streamed_memory_is_small_and_released);
     RUN_TEST(test_in_memory_or_streamed_falls_back);
     RUN_TEST(test_streamed_string_cache_and_pool_end);
+    RUN_TEST(test_rejects_oversized_glyphs);
+    RUN_TEST(test_glyph_data_off_rules);
+    RUN_TEST(test_stroke_count_and_placement_limits);
+    RUN_TEST(test_stroke_walk_matches_random_access);
+    RUN_TEST(test_streamed_strings_are_cut_at_1024);
+    RUN_TEST(test_every_real_pack_opens);
     RUN_TEST(test_glcd_cp437_map);
     RUN_TEST(test_utf8_encode);
+    RUN_TEST(test_utf8_overlong_forms_are_invalid);
     RUN_TEST(test_blend);
     RUN_TEST(test_ui_lang_code);
     RUN_TEST(test_ui_lang_rtc_index);

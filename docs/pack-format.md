@@ -24,7 +24,9 @@ decks released firmware reads stay v2 ([Rollout](#rollout-of-v3)).
 
 All integers are **little-endian**. All offsets are **absolute byte offsets
 from the start of the file**. Strings are UTF-8, NUL-terminated, stored in the
-string section.
+string section. UTF-8 is strict: an overlong form (`C0 80`, `E0 80 80`,
+`F0 80 80 80`, or any sequence encoding a value below its length's minimum) is
+an invalid byte sequence, which a reader shows as U+FFFD, never as NUL.
 
 ## Layout
 
@@ -174,6 +176,14 @@ Sorted ascending by `(set, codepoint)` so the device can binary-search.
 | 11  | u8   | reserved  | 0                                                      |
 | 12  | u32  | data_off  | absolute offset of the bitmap data (encoded as `encoding` says) |
 
+**Glyph limits.** A glyph's `width` and `height` are each at most **twice its
+set's nominal size** (`large_px` for set 0, `small_px` for set 1, `text_px` for
+set 2, `option_px` for set 3 or `text_px` when `option_px` is 0). A reader
+refuses a pack with a larger glyph, at open. A glyph with pixels (`width` and
+`height` not 0) has its bitmap in the glyph bitmap section: `data_off` is at
+least `glyph_data_off`, for both encodings. A glyph without pixels is encoding
+0 and its `data_off` only has to lie inside the file.
+
 For sets 0 and 1 the builder centres each kanji's ink box in a
 `large_px`/`small_px` square and stores the cropped bitmap. The **baseline is
 the bottom edge of that square**, so `y_off = top_in_square - px` (always
@@ -300,6 +310,14 @@ offsets are absolute file offsets, as everywhere else, and the section is
 ```
 
 The index is the same in both versions; the block and entry layouts differ.
+
+**Placement and count.** The blocks are stored in card order, the first one
+after the index, and each block starts at or after the end of the previous
+card's block (`8 + 8 * stroke_count` bytes past its start). So no two cards
+share a block and no two blocks overlap: a reader reads each stroke entry at
+most once. `stroke_count` is at most **255** (the card's own `strokes` field is
+one byte; a real kanji has a few dozen strokes at most). A reader refuses a
+pack that breaks either rule, at open.
 
 **Per-card stroke block, v2** (always starts 4-byte aligned; `8 + 8*stroke_count`
 bytes):
@@ -465,6 +483,14 @@ entries, `毎日` / `まいにち` / `every day` / kind 0 / span 6, 6, and `日`
 ## Limits and expectations
 
 - `card_count` ≤ 65535 (distractor indices are u16).
+- A glyph's `width` and `height` are at most twice its set's nominal size
+  (see Glyph limits, above).
+- A card's `stroke_count` is at most 255, and stroke blocks never overlap
+  (see Stroke order section).
+- A string the pack refers to (a card's, a word's or the deck name) is at most
+  **1024 bytes** without its NUL. The builder fails on a longer one. A reader
+  that streams the string pool may show a longer one cut at 1024 bytes, on a
+  UTF-8 character boundary; a reader with the pool in memory shows it whole.
 - `large_px` ≤ 128 when the optional stroke section is present: a stroke entry's
   `x_off`/`y_off` are i8, so a larger em square cannot be represented.
 - Expected size (v2, builder defaults `large_px=96`, `small_px=40`, with
@@ -521,6 +547,8 @@ entries, `毎日` / `まいにち` / `every day` / kind 0 / span 6, 6, and `日`
 - A reader for version 2 must also accept version 1 (devices keep their old
   packs): in a v1 pack every glyph must be encoding 0 and the stroke blocks use
   the v1 layout.
+- The limits of the glyph table (size, `data_off`), of the stroke section
+  (`stroke_count`, placement) and of string length apply to every version.
 - **Version 3** (example words) is a bump although the section itself is
   optional: the 64-byte header had no free field left, so v3 grows it to 80
   bytes (`header_size`), and a v3 pack is meant for firmware that can show its

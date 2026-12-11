@@ -20,6 +20,8 @@ if TYPE_CHECKING:  # avoid a runtime import cycle (kanjivg imports paths only)
 MAGIC = b"TNGC"
 VERSION = 2  # what the writer emits without example words
 VERSION_WORDS = 3  # ... and with them (the header extension and the words section)
+MAX_STRING_BYTES = 1024  # a pool string without its NUL (docs/pack-format.md, "Limits")
+MAX_STROKES = 255  # per card: the card's strokes field is one byte
 READ_VERSIONS = (1, 2, 3)  # what the reader accepts (devices keep their v1 and v2 packs)
 HEADER_SIZE = 64
 HEADER_SIZE_V3 = 80  # the 64 bytes, then words_off and three reserved u32
@@ -56,8 +58,11 @@ class _Strings:
     def add(self, s: str) -> int:
         """Pool-relative offset (deduplicated)."""
         if s not in self.index:
+            raw = s.encode("utf-8")
+            if len(raw) > MAX_STRING_BYTES:  # docs/pack-format.md, "Limits"
+                raise ValueError(f"string of {len(raw)} bytes > {MAX_STRING_BYTES}: {s[:20]!r}...")
             self.index[s] = len(self.buf)
-            self.buf += s.encode("utf-8") + b"\0"
+            self.buf += raw + b"\0"
         return self.index[s]
 
 
@@ -128,6 +133,9 @@ def write_pack(
                              "the masks share the em square the glyphs use")
         if len(strokes) != len(cards):
             raise ValueError("strokes must be index-aligned with cards")
+        for ci, s in enumerate(strokes):
+            if len(s) > MAX_STROKES:
+                raise ValueError(f"card {ci}: {len(s)} strokes > {MAX_STROKES} (the reader's limit)")
     if words is not None and len(words) != len(cards):
         raise ValueError("words must be index-aligned with cards")
     glyphs = sorted(glyphs, key=lambda g: (g.set, g.codepoint))
@@ -165,9 +173,16 @@ def write_pack(
 
     data = bytearray()
     gtable = bytearray()
+    # Nominal px per set; a glyph may be up to twice its set's (docs/pack-format.md).
+    nominal = {0: large_px, 1: small_px, 2: text_px, 3: option_px or text_px}
     for g in glyphs:
         if g.encoding != rle.GLYPH_RAW or len(g.data) != rle.raw4_size(g.width, g.height):
             raise ValueError(f"glyph U+{g.codepoint:04X} set {g.set}: expected a raw 4bpp bitmap")
+        if g.set not in nominal:
+            raise ValueError(f"glyph U+{g.codepoint:04X}: unknown set {g.set}")
+        if g.width > 2 * nominal[g.set] or g.height > 2 * nominal[g.set]:
+            raise ValueError(f"glyph U+{g.codepoint:04X} set {g.set}: {g.width}x{g.height} is more "
+                             f"than twice its px ({nominal[g.set]})")
         # Per glyph, whichever is smaller: RLE (encoding 1) or raw (encoding 0).
         enc, blob = rle.best_glyph(g.data, g.width, g.height)
         off = glyph_data_off + len(data)
