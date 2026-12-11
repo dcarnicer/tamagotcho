@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from tamagotcho_pack import fixture, paths
+from tamagotcho_pack import pack as pack_mod
 from tamagotcho_pack.build import build_pack
 from tamagotcho_pack.glyphs import Glyph, pack_4bpp, unpack_4bpp
 from tamagotcho_pack.kanjidic import RawKanji
@@ -282,3 +283,20 @@ def test_fixture_is_deterministic(tmp_path):
     committed = paths.FIXTURES / "mini.tgc"
     if committed.exists():
         assert a == committed.read_bytes(), "run `tamagotcho-pack fixture`"
+
+
+@needs_font
+def test_option_px_zero_omits_set3():
+    # option_px 0 = no set 3 (docs/pack-format.md): no glyphs, metrics 0, and
+    # the pack still validates.
+    cards = mini_cards()
+    raw = build_pack(cards, paths.DEFAULT_FONT, "en", "JLPT N5", 32, 16, 12, option_px=0,
+                     build_time=123)
+    p = read_pack(raw)
+    assert p.errors == []
+    h = p.header
+    assert (h["option_px"], h["option_line_height"], h["option_ascent"]) == (0, 0, 0)
+    assert not [g for g in p.glyphs if g.set == 3]
+    assert {g.set for g in p.glyphs} == {0, 1, 2}
+    assert [c.codepoint for c in p.cards] == [c.codepoint for c in cards]
+

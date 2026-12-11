@@ -109,15 +109,19 @@ def build_pack(
     line_h, ascent = font.text_metrics(text_px)
 
     # Set 3: the same readings rendered larger, for legible kana in answers.
-    option_cps: set[int] = set()
-    for c in cards:
-        _, o, k = card_strings(c)
-        option_cps.update(ord(ch) for ch in o + on_hiragana(o) + k)
-    for cp in sorted(option_cps):
-        if not font.has(cp):
-            raise ValueError(f"font lacks option glyph U+{cp:04X} {chr(cp)!r}")
-        glyphs.append(font.text_glyph(cp, option_px, SET_OPTION))
-    option_line_h, option_ascent = font.text_metrics(option_px)
+    # option_px 0 omits the set (docs/pack-format.md): no glyphs, and the
+    # set-3 line metrics stay 0.
+    option_line_h, option_ascent = 0, 0
+    if option_px:
+        option_cps: set[int] = set()
+        for c in cards:
+            _, o, k = card_strings(c)
+            option_cps.update(ord(ch) for ch in o + on_hiragana(o) + k)
+        for cp in sorted(option_cps):
+            if not font.has(cp):
+                raise ValueError(f"font lacks option glyph U+{cp:04X} {chr(cp)!r}")
+            glyphs.append(font.text_glyph(cp, option_px, SET_OPTION))
+        option_line_h, option_ascent = font.text_metrics(option_px)
 
     # Optional stroke order from KanjiVG. Masks are drawn in the same em square
     # as the set-0 glyphs, so strokes_px must equal large_px (docs/pack-format.md).
