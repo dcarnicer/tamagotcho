@@ -64,6 +64,22 @@ bool passwordIsValid(const String& pass) {
     return true;
 }
 
+// An SSID as the 802.11 layer and NVS take it: 1..32 bytes, no NUL and no
+// control byte. A NUL matters twice: Preferences::putString() stores up to the
+// first one (so "Evil\0x" would be saved as "Evil" while the caller's length
+// check fails), and WiFi.begin() takes the name NUL-terminated anyway. High
+// bytes stay allowed: an access point's name is any byte string, and the page's
+// suggestions come from a scan.
+bool ssidIsValid(const String& ssid) {
+    const size_t n = ssid.length();
+    if (n == 0 || n > HomeWifi::kMaxSsidLen) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(ssid[i]);
+        if (c < 0x20 || c == 0x7F) return false;
+    }
+    return true;
+}
+
 // The saved network ("" when none). The namespace is opened read-write, as
 // everywhere here: a read-only open of a missing namespace logs an error.
 void loadCredentials(String& ssid, String& pass) {
@@ -107,11 +123,24 @@ String HomeWifi::savedSsid() {
 }
 
 bool HomeWifi::saveCredentials(const String& ssid, const String& pass) {
-    if (ssid.isEmpty() || ssid.length() > kMaxSsidLen || !passwordIsValid(pass)) return false;
+    // Both are checked in full before anything is written: a stored SSID the
+    // password does not belong to is worse than no network at all (the device
+    // would join "Evil" with the old passphrase, or lose the saved one).
+    if (!ssidIsValid(ssid) || !passwordIsValid(pass)) return false;
     Preferences p;
     if (!p.begin(kNs, false)) return false;
-    const bool ok = p.putString(kKeySsid, ssid) == ssid.length() &&
-                    p.putString(kKeyPass, pass) == pass.length();
+    const bool hadSsid = p.isKey(kKeySsid);
+    const String oldSsid = hadSsid ? p.getString(kKeySsid, "") : String();
+    bool ok = p.putString(kKeySsid, ssid) == ssid.length();
+    if (ok) ok = p.putString(kKeyPass, pass) == pass.length();
+    if (!ok) {
+        // Put the saved network back, so the two keys always belong together.
+        if (hadSsid)
+            p.putString(kKeySsid, oldSsid);
+        else
+            p.remove(kKeySsid);
+        if (p.isKey(kKeyPass) && !hadSsid) p.remove(kKeyPass);
+    }
     p.end();
     Serial.printf("[net] home Wi-Fi %s\n", ok ? "saved" : "save failed");
     return ok;
