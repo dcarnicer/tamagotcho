@@ -203,7 +203,9 @@ changes.
 - After it, blank lines and lines starting with `#` are ignored.
 - **`version`**, exactly once, before any `app` line: the release tag,
   `v<major>.<minor>.<patch>` with three non-negative decimal integers and
-  nothing else. A manifest whose version does not parse that way is refused.
+  nothing else, no leading zero in a number (`v0.08.0` is refused: it is the
+  release `v0.8.0` spelled differently). A manifest whose version does not
+  parse that way is refused.
 - **`app`**, one per build environment: `app`, the environment name
   (`[a-z0-9-]{1,31}`, the PlatformIO env, e.g. `m5stack`), the image's file
   name or URL, its exact size in bytes (decimal, greater than 0), and its
@@ -236,7 +238,9 @@ Development builds (a version that is not a plain `vX.Y.Z`, e.g.
 would drop the serial remote or the test code. They read a manifest only
 when its URL has been overridden (§3.8), which is how updates are tested;
 then any manifest version different from the running one is offered, since a
-dev build has no order to compare.
+dev build has no order to compare. The version a device rolled back from
+(§3.5) is compared as a version when both parse, so no spelling of it is
+offered again.
 
 ### 3.3 When the device looks
 
