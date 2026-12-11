@@ -1336,7 +1336,7 @@ void test_forget_on_delete_keeps_shared() {
     const Stats before = s.stats();
 
     // Delete N5 while Jouyou stays: 日 and 水 go, 月 and 火 are Jouyou's too.
-    const std::vector<uint32_t> gone = forgetOnDelete(deck, keep);
+    const std::vector<uint32_t> gone = forgetOnDelete(deck, keep, true);
     TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(gone.size()));
     TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(s.forget(gone.data(), gone.size())));
     TEST_ASSERT_NULL(s.find(kHi));
@@ -1347,7 +1347,7 @@ void test_forget_on_delete_keeps_shared() {
     TEST_ASSERT_NOT_NULL(s.find(kDo));  // not this deck's: never touched
 
     // Then delete Jouyou with no deck left: all of its kanji go.
-    const std::vector<uint32_t> rest = forgetOnDelete(keep, {});
+    const std::vector<uint32_t> rest = forgetOnDelete(keep, {}, true);
     TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(s.forget(rest.data(), rest.size())));
     TEST_ASSERT_EQUAL_UINT32(1, static_cast<uint32_t>(s.count()));  // 土
 
@@ -1359,6 +1359,11 @@ void test_forget_on_delete_keeps_shared() {
     TEST_ASSERT_EQUAL_UINT32(before.streakBest, after.streakBest);
     TEST_ASSERT_EQUAL_UINT32(1, after.seen);
     TEST_ASSERT_EQUAL_UINT32(0, after.learned);
+
+    // Another deck that does not read (keepComplete false): nothing is forgotten,
+    // whatever the deleted deck has.
+    TEST_ASSERT_TRUE(forgetOnDelete(deck, keep, false).empty());
+    TEST_ASSERT_TRUE(forgetOnDelete(deck, {}, false).empty());
 
     // A pack that does not read gives nothing to forget.
     std::vector<uint8_t> bad = bn5;

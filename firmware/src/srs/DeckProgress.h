@@ -22,9 +22,12 @@ namespace tgc {
 void sortUnique(std::vector<uint32_t>& v);
 
 // Deleting a deck file: the code points of `deck` that `keep` (the decks still
-// installed) does not have. Both sorted and unique; so is the result.
+// installed) does not have. Both sorted and unique; so is the result. When
+// `keepComplete` is false, some other installed deck could not be read (or
+// listed), so `keep` may miss kanji it still has: nothing is forgotten then.
+// An unreadable `deck` is empty and forgets nothing either.
 std::vector<uint32_t> forgetOnDelete(const std::vector<uint32_t>& deck,
-                                     const std::vector<uint32_t>& keep);
+                                     const std::vector<uint32_t>& keep, bool keepComplete);
 
 // What resetting one deck would forget: the deck's kanji (unique) that have a
 // record, and how many of those `others` (other installed decks, sorted and
