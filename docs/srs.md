@@ -440,8 +440,10 @@ zone) are NVS, not this file, and deck files are not included.
   card mounted, the device also writes this file to the card as
   `/tamagotcho/progress.bin` (through `/tamagotcho/.progress.tmp`) whenever it
   saves for a sleep and after a restore: the same bytes `GET /progress`
-  serves, so a computer can keep it and the page can restore it. The state
-  itself never leaves LittleFS.
+  serves, so a computer can keep it and the page can restore it. Only when the
+  file on disk is the store's own (it loaded, or a save has succeeded): a
+  damaged file is not copied over the card's last good backup. The state itself
+  never leaves LittleFS.
 - **Busy and safety.** The portal is open, so a restore is destructive by
   nature: the page asks for confirmation, the download is read-only, and a
   restore is refused with the existing Busy notice while a deck download or URL
@@ -470,6 +472,19 @@ multi-GB endurance budget that is thousands of sessions. Per-answer flushing
 would be ~50× that and add a visible pause; losing ≤ 8 answers (one or two
 questions) on a battery pull is the accepted trade-off. The `answered_total`
 counter is only advanced in the file, so the loss is also visible.
+
+**A failed flush.** The write can fail: a LittleFS nearly full of decks needs
+room for `srs.tmp` beside `srs.bin` and `srs.bak`. It is then not a success:
+the dirty count stays and the answers are tried again. Every flush point
+(`loop()`, a deck change, the menu, a setting, the clock, a sleep) writes
+through one helper, `app/SrsSave`, so none of them can clear the count on its
+own, and the loop's own flush backs off for the same 120 s window after a
+failure instead of writing on every turn (flash wear and CPU, not only the
+log). A sleep whose save failed still happens -- the battery or the power
+button asked for it -- so those answers go with the RAM; the serial log says
+`save failed` and there is no on-screen notice. A store that failed to load
+writes nothing at all -- not a setting, not a manual date -- until its first
+answer, so a damaged or newer-version file stays on disk as above.
 
 ## 5. Time handling without an RTC
 

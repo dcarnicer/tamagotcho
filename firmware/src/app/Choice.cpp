@@ -12,6 +12,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/WifiMenu.h"
 #include "board/Board.h"
@@ -358,16 +359,16 @@ void applyChoice() {
         return;
     }
     const uint16_t v = gChoiceValues[sel];
+    // A store that failed to load is not written over: the knob stays in
+    // memory and the first answer persists it (docs/srs.md section 4).
     if (gChoice == Choice::NewPerDay) {
         gSrs.setNewPerDay(v);
-        gSrs.save(gSrsIo);
-        gDirty = 0;
+        saveProgress(millis());
         gQueue.rebuild(*gPack, gSrs, gRng);  // the daily new-card cap changed
         refreshAfterRebuild(gBeforeMenu, true);
     } else {
         gSrs.setSlowMs(v);
-        gSrs.save(gSrsIo);
-        gDirty = 0;
+        saveProgress(millis());
     }
     gScreen = Screen::Menu;
     drawScreen();

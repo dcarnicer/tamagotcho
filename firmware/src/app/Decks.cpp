@@ -14,6 +14,7 @@
 #include "app/Power.h"
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "pack/PackReader.h"
 #include "platform/FsPackSource.h"
@@ -202,10 +203,7 @@ bool loadPack(const String& path) {
     if (next->open(*src, tgc::psramAllocator(), tgc::packMemory()) != tgc::PackError::Ok)
         return false;
     // Progress is global (keyed by codepoint), so persist it before the swap.
-    if (gDirty) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    if (gDirty) saveProgress(millis());
     gRender.end();
     gPack = std::move(next);  // the old reader closes before its source goes
     gSource = std::move(src);

@@ -13,6 +13,7 @@
 #include "quiz/Quiz.h"
 #include "srs/DeckProgress.h"
 #include "srs/Queue.h"
+#include "srs/SavePolicy.h"
 #include "srs/Srs.h"
 #include "srs/SrsStore.h"
 #include "srs/WallClock.h"
@@ -2920,6 +2921,33 @@ void test_queue_learning_session_cap() {
     TEST_ASSERT_EQUAL_UINT32(10 * 3, static_cast<uint32_t>(q.remaining()));
 }
 
+// The rules of srs/SavePolicy.h, which app/SrsSave applies to every flush
+// point (docs/srs.md section 4): write when an answer is pending or the file on
+// disk is the store's own, and badge a failure with the loop's flush window.
+void test_save_policy_may_write() {
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(true, true));    // answers pending
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(true, false));   // the first answer after a failed load
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(false, true));   // the clock's day carry, a setting
+    TEST_ASSERT_FALSE(SavePolicy::mayWrite(false, false)); // a damaged or newer file stays
+}
+
+void test_save_policy_retry_window() {
+    SavePolicy p;
+    TEST_ASSERT_TRUE(p.retryDue(0));  // nothing has failed
+    p.failed(1000);
+    TEST_ASSERT_TRUE(p.waiting());
+    TEST_ASSERT_FALSE(p.retryDue(1000));
+    TEST_ASSERT_FALSE(p.retryDue(1000 + SavePolicy::kRetryMs - 1));
+    TEST_ASSERT_TRUE(p.retryDue(1000 + SavePolicy::kRetryMs));
+    p.succeeded();
+    TEST_ASSERT_FALSE(p.waiting());
+    TEST_ASSERT_TRUE(p.retryDue(1000));
+    // millis() wraps: a failure just before the wrap is due just after it.
+    p.failed(0xFFFFFFFFu - 1000u);
+    TEST_ASSERT_FALSE(p.retryDue(0xFFFFFFFFu - 500u));
+    TEST_ASSERT_TRUE(p.retryDue(0xFFFFFFFFu - 1000u + SavePolicy::kRetryMs));
+}
+
 void setUp() {}
 void tearDown() {}
 
@@ -2995,5 +3023,7 @@ int main() {
     RUN_TEST(test_queue_learning_forget);
     RUN_TEST(test_queue_learning_study_more);
     RUN_TEST(test_queue_learning_session_cap);
+    RUN_TEST(test_save_policy_may_write);
+    RUN_TEST(test_save_policy_retry_window);
     return UNITY_END();
 }
