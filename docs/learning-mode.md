@@ -287,7 +287,10 @@ landscape: [intro-landscape-after](learning-mode/intro-landscape-after@3x.png)):
   that, whatever step 1's grade. An Again in a step also gets the existing
   relearn (5 items ahead, at most 3 a session) and the detail card. A step
   whose mode the card cannot be asked (no meaning, no reading) falls back as
-  `newQuestion()` does now.
+  `newQuestion()` does now. A never-seen card that cannot be asked in any mode
+  gets no intro either: the app checks `canAsk()` before showing it, so the
+  intro cannot leave a learning record that no question ever clears (a
+  one-card deck, or cards sharing their only gloss and reading).
 - A gap of 3 turns the new cards at the end of the session into **batches of
   four**, without a separate lesson mode. Ten new cards (`I` intro, `M` step
   1, `R` step 2):
