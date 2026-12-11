@@ -1,9 +1,12 @@
 name: Release
 
-# Tags publish automatically. A manual run is for a dry run or for rebuilding a
-# release without moving the tag. Firmware releases carry no packs: the decks
-# live in their own `decks-v<pack format version>` release, published by
-# decks.yml and never marked "latest" (docs/decisions.md, 2026-10-18).
+# Tags publish automatically. A manual run is a dry run unless `publish` is on:
+# it builds and checks the images and keeps them as workflow artifacts, so a
+# test build never becomes "latest" (every device reads the update manifest
+# from releases/latest). Turn `publish` on to rebuild a release without moving
+# the tag. Firmware releases carry no packs: the decks live in their own
+# `decks-v<pack format version>` release, published by decks.yml and never
+# marked "latest" (docs/decisions.md, 2026-10-18).
 on:
   push:
     tags: ["v*"]
@@ -13,6 +16,10 @@ on:
         description: "Release tag, vMAJOR.MINOR.PATCH (e.g. v0.7.0)"
         required: true
         type: string
+      publish:
+        description: "Publish the GitHub release (off: build, check and keep the images as a workflow artifact only)"
+        type: boolean
+        default: false
 
 # Releases are not cancelled by a newer run of the same ref.
 concurrency:
@@ -231,6 +238,8 @@ jobs:
   release:
     name: Publish GitHub release
     needs: [resolve, firmware]
+    # A tag push publishes; a manual run is a dry run unless asked to publish.
+    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
