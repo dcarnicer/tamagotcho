@@ -220,15 +220,52 @@ void test_head_lf_only_and_long_lines() {
     TEST_ASSERT_EQUAL_STRING("/x", h.location.c_str());
     TEST_ASSERT_EQUAL(0, h.size);
 
-    const std::string longLine = "X-Long: " + std::string(kMaxHeadLine, 'a');
+    // A header the client reads is bounded: one byte over the limit is refused,
+    // exactly the limit is fine.
+    const std::string longLocation = "Location: /" + std::string(kMaxHeadLine - 10, 'a');
     h = Head();
     TEST_ASSERT_EQUAL(static_cast<int>(HeadError::LineTooLong),
-                      static_cast<int>(parseHead("HTTP/1.1 200 OK\r\n" + longLine + "\r\n\r\n", &h)));
-    // Exactly the limit is fine.
-    const std::string okLine = "X-Long: " + std::string(kMaxHeadLine - 8, 'a');
+                      static_cast<int>(parseHead("HTTP/1.1 302 Found\r\n" + longLocation + "\r\n\r\n", &h)));
+    const std::string okLocation = "Location: /" + std::string(kMaxHeadLine - 11, 'a');
     h = Head();
     TEST_ASSERT_EQUAL(static_cast<int>(HeadError::Ok),
-                      static_cast<int>(parseHead("HTTP/1.1 200 OK\r\n" + okLine + "\r\n\r\n", &h)));
+                      static_cast<int>(parseHead("HTTP/1.1 302 Found\r\n" + okLocation + "\r\n\r\n", &h)));
+    TEST_ASSERT_EQUAL(kMaxHeadLine - 10, h.location.size());
+
+    // So is the status line.
+    h = Head();
+    TEST_ASSERT_EQUAL(static_cast<int>(HeadError::LineTooLong),
+                      static_cast<int>(parseHead("HTTP/1.1 200 " + std::string(kMaxHeadLine, 'K') + "\r\n\r\n", &h)));
+
+    // Any other header is skipped whatever its length.
+    const std::string longLine = "X-Long: " + std::string(2 * kMaxHeadLine, 'a');
+    h = Head();
+    TEST_ASSERT_EQUAL(static_cast<int>(HeadError::Ok),
+                      static_cast<int>(parseHead("HTTP/1.1 200 OK\r\n" + longLine + "\r\nContent-Length: 7\r\n\r\n", &h)));
+    TEST_ASSERT_EQUAL(7, h.size);
+}
+
+// The shape of GitHub's release redirect, measured 2026-12-11 (the head the
+// first version of this client refused on the device): a 4,204-byte
+// Content-Security-Policy line and a 920-byte signed Location, 5,738 bytes.
+void test_head_github_release_redirect() {
+    const std::string location = "https://release-assets.githubusercontent.com/github-production-release-asset/1?" +
+                                 std::string(920 - 79, 'q');
+    const std::string text = "HTTP/1.1 302 Found\r\n"
+                             "Date: Fri, 11 Dec 2026 21:07:45 GMT\r\n"
+                             "Content-Type: text/html; charset=utf-8\r\n"
+                             "Location: " + location + "\r\n"
+                             "Cache-Control: no-cache\r\n"
+                             "Content-Security-Policy: default-src 'none'; " + std::string(4204 - 45, 'c') + "\r\n"
+                             "Server: github.com\r\n"
+                             "Content-Length: 0\r\n"
+                             "\r\n";
+    TEST_ASSERT_TRUE(text.size() < kMaxHeadBytes / 2);  // room for GitHub's head to grow
+    Head h;
+    TEST_ASSERT_EQUAL(static_cast<int>(HeadError::Ok), static_cast<int>(parseHead(text, &h)));
+    TEST_ASSERT_EQUAL(302, h.code);
+    TEST_ASSERT_EQUAL_STRING(location.c_str(), h.location.c_str());
+    TEST_ASSERT_EQUAL(0, h.size);
 }
 
 void test_head_stops_at_blank_line() {
@@ -268,6 +305,7 @@ int main() {
     RUN_TEST(test_head_content_length_refused_when_bad);
     RUN_TEST(test_head_transfer_encoding);
     RUN_TEST(test_head_lf_only_and_long_lines);
+    RUN_TEST(test_head_github_release_redirect);
     RUN_TEST(test_head_stops_at_blank_line);
     RUN_TEST(test_request_http10_and_11);
     return UNITY_END();

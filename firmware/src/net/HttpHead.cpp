@@ -56,17 +56,25 @@ bool parseStatusLine(const std::string& line, int* code) {
     return true;
 }
 
-// Applies one header line to `h`. False when a value this client must read is
-// malformed (Content-Length); other headers are kept or ignored.
-bool applyHeader(const std::string& line, Head* h) {
+// Applies one header line to `h`. Only the headers the client reads are bounded
+// (kMaxHeadLine) and checked (a malformed Content-Length is BadHeader); any other
+// line is skipped whatever its length (GitHub sends a CSP line over 4 KB).
+HeadError applyHeader(const std::string& line, Head* h) {
     const size_t colon = line.find(':');
-    if (colon == std::string::npos) return true;
+    if (colon == std::string::npos) return HeadError::Ok;
     const std::string name = lowered(trimmed(line.substr(0, colon)));
+    const bool length = name == "content-length";
+    const bool location = name == "location";
+    const bool coding = name == "transfer-encoding";
+    if (!length && !location && !coding) return HeadError::Ok;
+    if (line.size() > kMaxHeadLine) return HeadError::LineTooLong;
     const std::string value = trimmed(line.substr(colon + 1));
-    if (name == "content-length") return parseLength(value, &h->size);
-    if (name == "location") h->location = value;
-    if (name == "transfer-encoding") h->transferCoded = lowered(value) != "identity";
-    return true;
+    if (length) return parseLength(value, &h->size) ? HeadError::Ok : HeadError::BadHeader;
+    if (location)
+        h->location = value;
+    else
+        h->transferCoded = lowered(value) != "identity";
+    return HeadError::Ok;
 }
 
 }  // namespace
@@ -150,14 +158,15 @@ HeadError parseHead(const std::string& text, Head* h) {
         std::string line = text.substr(pos, end - pos);
         pos = nl == std::string::npos ? text.size() : nl + 1;
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() > kMaxHeadLine) return HeadError::LineTooLong;
         if (first) {
             first = false;
+            if (line.size() > kMaxHeadLine) return HeadError::LineTooLong;
             if (!parseStatusLine(line, &h->code)) return HeadError::BadStatusLine;
             continue;
         }
         if (line.empty()) break;  // the blank line ends the head
-        if (!applyHeader(line, h)) return HeadError::BadHeader;
+        const HeadError e = applyHeader(line, h);
+        if (e != HeadError::Ok) return e;
     }
     return first ? HeadError::BadStatusLine : HeadError::Ok;
 }

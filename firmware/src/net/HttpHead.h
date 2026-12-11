@@ -4,8 +4,8 @@
 // and the request text. Pure C++, no Arduino: unit tested natively in test/test_net.
 //
 // The client only speaks HTTP/1.x GET with a close-delimited or Content-Length
-// body. Anything it cannot read (a chunked body, a relative redirect, a header
-// line over kMaxHeadLine) is refused here, not guessed at.
+// body. Anything it cannot read (a chunked body, a relative redirect, a line it
+// needs over kMaxHeadLine) is refused here, not guessed at.
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -13,8 +13,13 @@
 namespace tgc {
 namespace http {
 
-constexpr size_t kMaxHeadLine = 1024;       // one line of the response head
-constexpr size_t kMaxHeadBytes = 8 * 1024;  // the whole response head
+// The status line and the headers the client reads (Content-Length, Location,
+// Transfer-Encoding) are bounded by kMaxHeadLine; any other header line is
+// skipped whatever its length, bounded only by the whole head. Measured on
+// GitHub's release redirect (2026-12-11): a 4,204-byte Content-Security-Policy
+// line, a 920-byte signed Location, 5,738 bytes in all.
+constexpr size_t kMaxHeadLine = 4 * 1024;    // a line the client reads
+constexpr size_t kMaxHeadBytes = 16 * 1024;  // the whole response head
 
 // A parsed http:// or https:// URL.
 struct Url {
@@ -54,14 +59,15 @@ enum class HeadError : uint8_t {
     Ok,
     BadStatusLine,  // not "HTTP/1.x NNN" (the reason phrase is optional)
     BadHeader,      // a Content-Length that is not a plain number up to 2^31 - 1
-    LineTooLong,    // a line over kMaxHeadLine
+    LineTooLong,    // the status line or a header the client reads over kMaxHeadLine
 };
 
 // Parses the response head `text`: the status line and the header lines, up to
 // the blank line (or the end of `text`). LF and CRLF line ends are both read.
 // Header names are case-insensitive and the value's surrounding blanks are
-// dropped; lines without a colon are ignored; a repeated header keeps its last
-// value. A Transfer-Encoding other than "identity" sets transferCoded.
+// dropped; lines without a colon and headers the client does not read are
+// skipped, whatever their length; a repeated header keeps its last value. A
+// Transfer-Encoding other than "identity" sets transferCoded.
 HeadError parseHead(const std::string& text, Head* h);
 
 // The request text for a GET of `u`: HTTP/1.0 (no Accept-Encoding) or HTTP/1.1
