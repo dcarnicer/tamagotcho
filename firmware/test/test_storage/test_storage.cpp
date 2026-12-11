@@ -74,6 +74,31 @@ void test_deck_file_names() {
     TEST_ASSERT_EQUAL('.', fileNameOf(kCardProgressTmp)[0]);
 }
 
+// The stricter rule the portal's writers (upload, URL download, and so delete)
+// use: what a folder listing keeps, plus the writers' character set and length.
+void test_deck_file_name_safe() {
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("n5-en.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("a.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("N5_EN-1.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe(std::string(44, 'a') + ".tgc"));  // 48 characters
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(std::string(45, 'a') + ".tgc"));  // 49
+    // Hidden names are what the upload bug list names: stored, but never listed
+    // (isDeckFileName skips them) and never removed as a temp.
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(".a.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("._n5-en.tgc"));
+    for (const char* tmp : {kFetchTmpName, kUploadTmpName, kMoveTmpName})
+        TEST_ASSERT_FALSE_MESSAGE(deckFileNameIsSafe(tmp), tmp);
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(".tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("n5-en.TGC"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("a..b.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("../x.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("a b.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("n5/en.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(std::string("a.tgc\0.png", 10)));  // an embedded NUL
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(""));
+}
+
 // One row per file name, sorted by it; the device's copy wins a tie.
 void test_merge() {
     const std::vector<DeckFile> device = {deck(DeckPlace::Device, "n5-en.tgc", 700),
@@ -142,6 +167,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_paths);
     RUN_TEST(test_deck_file_names);
+    RUN_TEST(test_deck_file_name_safe);
     RUN_TEST(test_merge);
     RUN_TEST(test_move_fit);
     RUN_TEST(test_format_gb);

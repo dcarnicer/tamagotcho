@@ -32,6 +32,16 @@ bool isDeckFileName(const std::string& name) {
            name.compare(name.size() - kExt.size(), kExt.size(), kExt) == 0;
 }
 
+bool deckFileNameIsSafe(const std::string& name) {
+    if (name.size() > kMaxDeckFileNameLen || !isDeckFileName(name)) return false;
+    for (const char c : name) {
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return name.find("..") == std::string::npos;
+}
+
 std::vector<DeckFile> mergeDecks(const std::vector<DeckFile>& device,
                                  const std::vector<DeckFile>& card) {
     std::vector<DeckFile> out = device;

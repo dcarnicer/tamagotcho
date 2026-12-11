@@ -29,6 +29,10 @@ constexpr const char* kCardDecksDir = "/tamagotcho/decks";
 // hidden like every temp.
 constexpr const char* kCardProgressCopy = "/tamagotcho/progress.bin";
 constexpr const char* kCardProgressTmp = "/tamagotcho/.progress.tmp";
+// The longest deck file name a writer may store (with ".tgc"): the portal's
+// upload and URL-download cap (WifiPortal), roomier than a catalog name
+// (catalog/Catalog.h kCatalogMaxNameLen) so a hand-named file still fits.
+constexpr size_t kMaxDeckFileNameLen = 48;
 // The temps of the deck writers, each in the folder of its destination (a
 // rename never crosses filesystems). Hidden names: the deck listers skip them.
 constexpr const char* kFetchTmpName = ".fetch.tmp";
@@ -56,6 +60,15 @@ std::string fileNameOf(const std::string& path);
 // A deck file in a folder listing: "<name>.tgc", not hidden (a temp, or a
 // computer's "._n5-en.tgc" on the card).
 bool isDeckFileName(const std::string& name);
+
+// A deck file name the portal may store (POST /upload, the URL download, and
+// so the names its /delete takes): isDeckFileName() and at most
+// kMaxDeckFileNameLen characters from [A-Za-z0-9._-] with no ".." inside. The
+// stricter rule keeps a written name inside the decks folder and visible in the
+// deck list: a leading '.' would hide the file (the listers skip hidden names,
+// and removeTemps() only knows the writers' own temps), so a client could
+// otherwise fill the flash with decks nothing lists or deletes.
+bool deckFileNameIsSafe(const std::string& name);
 
 struct DeckFile {
     std::string path;  // its deck path
