@@ -240,7 +240,7 @@ void resetSharedPreview() {
     listPacks(packs);
     std::vector<uint32_t> all;
     for (const String& p : packs) {
-        if (p == gCurrentPack) continue;
+        if (sameDeck(p, gCurrentPack)) continue;
         const std::vector<uint32_t> cps = packCodepoints(p);
         if (tgc::deckResetPreview(gSrs, gResetCps, cps).shared == 0) continue;
         if (++gResetSharedDecks == 1) {
