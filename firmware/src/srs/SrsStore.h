@@ -33,6 +33,7 @@ constexpr uint32_t kSrsMsPerDay = 86400000u;
 
 // Header defaults (docs/srs.md section 3).
 constexpr uint16_t kSrsDefaultSlowMs = 3000;
+constexpr uint16_t kSrsSlowMsOff = kSlowMsOff;  // 0xFFFF: Hard is off
 constexpr uint16_t kSrsDefaultNewPerDay = 10;
 constexpr uint16_t kSrsDefaultMaxIntervalDays = 365;
 
@@ -94,6 +95,10 @@ inline bool isFresh(const Record* r) { return !r || (r->dueDay == 0 && !isLearni
 // The most an intro card adds to the time on questions (docs/learning-mode.md
 // decision 8): a card left on screen is not 10 minutes of study.
 constexpr uint32_t kIntroMsCap = 30000;
+// The most one answered question adds to the time on questions (docs/srs.md
+// section 4.1): a question left on screen overnight (USB power, no deep sleep)
+// is not eight hours of study. Grading still uses the uncapped response time.
+constexpr uint32_t kAnswerMsCap = 60000;
 
 // Aggregate counters over the whole state table, for the statistics screen
 // (docs/roadmap.md "Statistics"). Pure and deterministic: no clock, no I/O.
@@ -282,6 +287,9 @@ public:
     // Adds an intro card's time on screen to the time on questions, capped at
     // kIntroMsCap (docs/learning-mode.md decision 8).
     void addIntroMs(uint32_t ms) { addReviewMs(ms < kIntroMsCap ? ms : kIntroMsCap); }
+    // Adds one answered question's response time to the time on questions,
+    // capped at kAnswerMsCap (docs/srs.md section 4.1).
+    void addAnswerMs(uint32_t ms) { addReviewMs(ms < kAnswerMsCap ? ms : kAnswerMsCap); }
 
     size_t count() const { return records_.size(); }
     const std::vector<Record>& records() const { return records_; }

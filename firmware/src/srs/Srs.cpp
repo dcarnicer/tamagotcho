@@ -18,6 +18,12 @@ inline float clampf(float x, float lo, float hi) {
 
 }  // namespace
 
+Grade gradeFor(bool correct, uint32_t responseMs, uint16_t slowMs) {
+    if (!correct) return Grade::Again;
+    if (slowMs != kSlowMsOff && responseMs >= slowMs) return Grade::Hard;
+    return Grade::Good;
+}
+
 Memory initMemory(Grade g) {
     const int gi = static_cast<int>(g);
     const float gf = static_cast<float>(gi);

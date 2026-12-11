@@ -65,6 +65,7 @@ void Queue::rebuild(const PackReader& pack, const SrsStore& srs, XorShiftRng& rn
     // whatever its due day, which is 0 for an intro on SRS day 0
     // (docs/learning-mode.md section 3.5).
     const uint16_t today = srs.today();
+    buildDay_ = today;
     const auto isDue = [today](const Record& r) { return isLearning(r) || r.dueDay <= today; };
     std::vector<DueEntry> due;
     std::vector<NewEntry> fresh;

@@ -97,6 +97,8 @@ void showDone() {
 
 // loop() on the done screen (handleInput()).
 void doneLoop(int a, int b) {
+    // A day rollover while the screen sat here: cards may have come due.
+    if (dayRolloverTick() && gScreen != Screen::Done) return;
     if (b == 2) {
         openMenu();
     } else if ((a || b == 1) && doneCanStudyMore()) {

@@ -267,6 +267,16 @@ bool buildQuestion(const PackReader& pack, uint32_t cardIndex, QuizMode mode, Rn
     return true;
 }
 
+bool canAsk(const PackReader& pack, uint32_t cardIndex, Rng& rng, ReadingKind readingKind,
+            OnKana onKana) {
+    static const QuizMode kModes[] = {QuizMode::Meaning, QuizMode::Reading,
+                                      QuizMode::MeaningToKanji};
+    Question probe;
+    for (const QuizMode mode : kModes)
+        if (buildQuestion(pack, cardIndex, mode, rng, &probe, readingKind, onKana)) return true;
+    return false;
+}
+
 void restyleReadings(const PackReader& pack, OnKana onKana, Question* q) {
     if (!q || q->mode != QuizMode::Reading) return;
     for (int i = 0; i < q->count; ++i) {

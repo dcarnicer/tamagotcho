@@ -864,6 +864,31 @@ void test_queue_new_cap_per_deck() {
     TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(q.remaining()));
 }
 
+// The queue remembers the day it was built on: a rollover while the device
+// stays awake shows up as dayChanged() until the app rebuilds.
+void test_queue_day_changed() {
+    std::vector<CardSpec> cs = {{0x65E5, "day", "ニチ", "ひ", {}},
+                                {0x6708, "month", "ゲツ", "つき", {}}};
+    auto buf = makePack(cs, glyphsFor(cs));
+    MemorySource src(buf);
+    PackReader pack;
+    TEST_ASSERT_EQUAL(PackError::Ok, pack.open(src));
+
+    SrsStore srs;
+    MemoryIo io;
+    srs.begin(io);
+    srs.setToday(5);
+    XorShiftRng rng(1);
+    Queue q;
+    TEST_ASSERT_FALSE(q.dayChanged());  // before the first rebuild
+    q.rebuild(pack, srs, rng);
+    TEST_ASSERT_FALSE(q.dayChanged());
+    srs.setToday(6);
+    TEST_ASSERT_TRUE(q.dayChanged());
+    q.rebuild(pack, srs, rng);
+    TEST_ASSERT_FALSE(q.dayChanged());
+}
+
 void test_queue_no_repeat_within_session() {
     std::vector<CardSpec> cs = modeCards(5);
     auto buf = makePack(cs, glyphsFor(cs));
@@ -1101,6 +1126,21 @@ void test_streak_first_answer_on_day_zero() {
     s.grade(0x65E5, Grade::Good, 1, 0, 0.5f);
     TEST_ASSERT_EQUAL_UINT16(2, s.streakCurrent());
     TEST_ASSERT_EQUAL_UINT16(2, s.streakBest());
+}
+
+// The grade from an answer (docs/srs.md section 3): a miss is Again, a slow
+// correct answer Hard, a fast one Good; `slow_ms` 0xFFFF turns Hard off, so an
+// answer left on screen overnight is still Good.
+void test_grade_for() {
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Again), static_cast<int>(gradeFor(false, 0, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Again),
+                          static_cast<int>(gradeFor(false, 999999, kSlowMsOff)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Good), static_cast<int>(gradeFor(true, 2999, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Hard), static_cast<int>(gradeFor(true, 3000, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Good),
+                          static_cast<int>(gradeFor(true, 8u * 3600u * 1000u, kSlowMsOff)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Hard),
+                          static_cast<int>(gradeFor(true, 8u * 3600u * 1000u, 3000)));
 }
 
 void test_review_ms_saturation() {
@@ -2125,6 +2165,21 @@ void test_intro_time_capped() {
 // The steps on the intro day are same-day reviews (w[17], w[18]): a Good is
 // x1.41 (0.40 -> 0.56 d), an Again x0.50 and D + ~1.5. The first grade
 // clears bit1 and keeps bit0 (introduced today); it is an answer.
+// One question's time on screen counts at most kAnswerMsCap: a question left
+// on USB power overnight is not eight hours of study (grading still uses the
+// real time, so it is Hard).
+void test_answer_time_capped() {
+    SrsStore s;
+    MemoryIo io;
+    s.begin(io);
+    s.addAnswerMs(1500);
+    TEST_ASSERT_EQUAL_UINT32(1500, s.reviewMs());
+    s.addAnswerMs(8u * 3600u * 1000u);
+    TEST_ASSERT_EQUAL_UINT32(1500 + kAnswerMsCap, s.reviewMs());
+    s.addAnswerMs(kAnswerMsCap);
+    TEST_ASSERT_EQUAL_UINT32(1500 + 2 * kAnswerMsCap, s.reviewMs());
+}
+
 void test_learning_grade_same_day() {
     SrsStore s;
     MemoryIo io;
@@ -2945,6 +3000,7 @@ int main() {
     RUN_TEST(test_queue_due_before_new);
     RUN_TEST(test_queue_new_cap_resets_on_new_day);
     RUN_TEST(test_queue_new_cap_per_deck);
+    RUN_TEST(test_queue_day_changed);
     RUN_TEST(test_queue_no_repeat_within_session);
     RUN_TEST(test_queue_relearn_requeues_and_caps);
     RUN_TEST(test_queue_interleaves_modes);
@@ -2952,6 +3008,8 @@ int main() {
     RUN_TEST(test_streak);
     RUN_TEST(test_streak_first_answer_on_day_zero);
     RUN_TEST(test_review_ms_saturation);
+    RUN_TEST(test_grade_for);
+    RUN_TEST(test_answer_time_capped);
     RUN_TEST(test_serialize_new_header_roundtrip);
     RUN_TEST(test_serialize_old_file_has_defaults);
     RUN_TEST(test_again_total);
