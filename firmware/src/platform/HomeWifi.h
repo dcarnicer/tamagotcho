@@ -49,9 +49,10 @@ public:
     // --- saved settings (NVS `net`) -------------------------------------------
     static bool hasCredentials();
     static String savedSsid();  // "" when none is saved
-    // Saves the network. False (nothing stored) for an empty or over-long SSID,
-    // or a password that is neither empty (open network), 8-63 characters
-    // (WPA passphrase) nor 64 hex digits (raw PSK).
+    // Saves the network. False (nothing stored, so the saved one stays as it
+    // was) for an empty or over-long SSID, an SSID with a NUL or a control byte,
+    // or a password that is neither empty (open network), 8-63 printable
+    // characters (WPA passphrase) nor 64 hex digits (raw PSK).
     static bool saveCredentials(const String& ssid, const String& pass);
     static void forgetCredentials();
     // The catalog URL to use: the saved override, else kDefaultCatalogUrl.

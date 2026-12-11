@@ -129,6 +129,7 @@ struct PortalText {
     const char* upInvalid = "not a valid .tgc deck (discarded)";
     const char* upCannotStore = "cannot store the deck";
     const char* upAborted = "upload aborted";
+    const char* upNoFile = "no file was sent";
     const char* progressTitle = "Progress backup";
     const char* progressDownloadButton = "Download progress file";
     const char* progressRestoreButton = "Restore progress";
@@ -233,6 +234,8 @@ struct PortalText {
     // Pages shown when the device leaves this network.
     const char* back = "Back";
     const char* notFound = "Not found.";
+    // 403: another site's request, or one addressed to another name.
+    const char* forbidden = "Not from this device's page: open the address the device shows.";
     const char* noHomeSaved = "No home Wi-Fi saved yet: save your network on the page first.";
     const char* leaveGetDecksTitle = "Getting decks over your home Wi-Fi";
     const char* leaveGetDecksFmt =
