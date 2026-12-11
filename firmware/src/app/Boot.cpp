@@ -125,17 +125,25 @@ bool mountFilesystem() {
               &hints);
     // A new image that cannot mount it goes back to the previous one first.
     firmwareFailedBoot();
-    bool released = !tgc::board::isHeld(tgc::board::Button::Select);
+    // Poll before deciding: the T-Display-S3's begin() never does, so the
+    // press that woke or reset the chip is only seen here as a new press (and
+    // its hold 600 ms later would erase everything). Stay unreleased until a
+    // poll sees the button up, and ignore the first poll's hold edge too: on
+    // M5 boards begin() has already polled, so a long boot press may have
+    // fired it before this screen.
+    bool released = false;
+    bool firstPoll = true;
     const uint32_t start = millis();
     for (;;) {
         tgc::board::update();
         if (!tgc::board::isHeld(tgc::board::Button::Select)) released = true;
-        if (released && tgc::board::wasHeld(tgc::board::Button::Select)) {
+        if (released && !firstPoll && tgc::board::wasHeld(tgc::board::Button::Select)) {
             Serial.println("fs: erased on request");
             showNotice(ui().fsPreparing, ui().fsPreparingHint, kWhite);
             LittleFS.format();
             ESP.restart();
         }
+        firstPoll = false;
         if (millis() - start >= kSleepAfterMs && !tgc::board::externalPower())
             tgc::board::deepSleep();
         if (tgc::board::powerButtonClicked()) tgc::board::deepSleep();
