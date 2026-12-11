@@ -371,10 +371,15 @@ whole header, new bytes included). All 16 bytes are in use now.
 
 CRC-32 (poly `0xEDB88320`, init/final `0xFFFFFFFF`). On load: size ≥ 48, magic,
 `version == 1`, `header_size == 48`, `count` consistent with file size, CRC
-ok. Anything else → try `/state/srs.bak`; if that fails too, start from empty
-state and log. An unknown *newer* version is backed up to `.bak` and not
-overwritten until the user's first answer, so a downgrade cannot silently
-destroy a newer file.
+ok, codepoints strictly ascending (the same checks as `validateBytes()`). The
+first file that passes them is the state: `/state/srs.bin` if it exists and
+passes, else `/state/srs.bak`, which is tried for a missing, unreadable or
+damaged `srs.bin` alike (a flipped bit, a truncated file). If the backup fails
+too, the store starts empty and the app does not write it on idle or sleep
+(`gSrsLoaded` is false), so both damaged files stay until the first answer. A
+state taken from the backup counts as loaded and is logged. An unknown *newer* version is backed up to
+`.bak` and not overwritten until the user's first answer, so a downgrade cannot
+silently destroy a newer file.
 
 The scheduler knobs live in the header so a future settings screen (or a
 `pio run` patch) can change them without touching the record format.
@@ -385,12 +390,23 @@ Write path is **temp + rename**, the same strategy the design brief suggests:
 
 1. Serialise to a buffer (header + records + CRC).
 2. `LittleFS.open("/state/srs.tmp", "w")`, write, `flush()`, `close()`.
-3. `LittleFS.rename("/state/srs.bin", "/state/srs.bak")` (ignore failure).
-4. `LittleFS.rename("/state/srs.tmp", "/state/srs.bin")`.
+3. Move the main file out of the way, by the state's source:
+   - the state came from `srs.bin` (it passed its checks, or was the only
+     file): `LittleFS.rename("/state/srs.bin", "/state/srs.bak")` (ignore
+     failure), so the backup is the last good main file;
+   - the state came from `srs.bak` (`srs.bin` missing or damaged): the backup
+     is **not** touched; a damaged `srs.bin` is removed, a missing one needs
+     nothing. A damaged file is never renamed over the good backup.
+4. `LittleFS.rename("/state/srs.tmp", "/state/srs.bin")`. From now on the state
+   came from `srs.bin`, so the next save takes case 1.
 
-LittleFS rename commits atomically within a directory entry, so a power loss
-leaves either the old, the new, or (worst case, between steps 3 and 4) only the
-`.bak` — all of which load. Two renames per flush, both cheap metadata ops.
+Power-cut safety: a cut before step 3 changes nothing. A cut after step 3
+leaves `srs.bak` holding a good state (case 1: the previous main file; case 2:
+the backup that was already there), and the boot loads it, so the answers of
+that one flush are lost: the accepted trade-off of the flush policy below.
+`srs.tmp` is never read by the loader. After step 4, `srs.bin` is the new
+state and `srs.bak` the one before it. LittleFS rename commits atomically
+within a directory entry.
 
 ### Backup and restore from the portal
 
