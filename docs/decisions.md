@@ -4327,7 +4327,36 @@ decision are listed at the end.
   destination; on the card (FAT) the destination first moves to a hidden
   `.<name>.old`, which the next mount restores (destination missing) or
   deletes. `copyFile()` and downloads check the written size after close,
-  so a flush that failed on a full card is not taken for a copy.
+  so a flush that failed on a full card is not taken for a copy. The portal's
+  upload uses it too.
+- **The portal answers only its own names, and only its own page may
+  post.** A request whose Host is not `192.168.4.1` (setup) or the station
+  IP or `tamagotcho.local` (home) gets 403, so DNS rebinding cannot read
+  `/progress` or `/api/stats`. A POST's `Origin` (else its `Referer`) must
+  be the page's own; `null` is refused; a request with neither (curl) is
+  allowed. No token: the page has no login to bind one to. The rules are
+  `portal/PortalGuard`, with native tests; the guard runs as WebServer
+  middleware and again inside the upload callbacks, because the core parses
+  a body before the middleware runs.
+- **A refused upload ends its connection, and a body has a wall-clock
+  budget**: 120 s, and at least 8 KB/s after a 10 s grace (a 5 MB pack needs
+  about 40 KB/s). An `esp_timer` shuts the socket down when it runs out,
+  since a trickled body never reaches a callback; it holds a mutex across
+  `shutdown()` and is disarmed after every `handleClient()`, so it can never
+  touch a descriptor lwIP has reused. Trickled bodies on the other POST
+  routes are still bounded only per read (the core parses them before any
+  hook).
+- **One safe deck file name for every writer**
+  (`storage::deckFileNameIsSafe()`, no leading dot): an upload named
+  `.a.tgc` used to be stored, reported, and listed or deleted nowhere. The
+  URL download's URL is parsed in pure code (`parsePortalUrl`: no byte at
+  or below 0x20, no userinfo, plain `http://`), so a decoded CR/LF cannot
+  reach the request line. `POST /upload` with no file part answers "no file
+  was sent" instead of the previous upload's result.
+- **Home Wi-Fi credentials are checked as a pair before either key is
+  written** (SSID 1..32 bytes, no control byte or NUL), and a failed
+  password write restores the saved SSID: NVS stores a string up to its
+  first NUL, so `ssid=Evil%00x` used to save "Evil" with the old password.
 
 Waiting for a decision (not changed): how far a clock sync may move the SRS
 day; a password on the setup AP; the `/fwurl` manifest override; pinning
