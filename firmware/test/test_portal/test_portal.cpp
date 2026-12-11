@@ -1,10 +1,12 @@
 // Native tests for the Wi-Fi portal's pure helpers (src/portal): the Wi-Fi QR
-// payload, the QR version, the page language and the deck-list language.
+// payload, the QR version, the page language and the deck-list language, the
+// request guard (Host/Origin/Referer) and the URL the page may download from.
 #include <unity.h>
 
 #include <cstring>
 #include <string>
 
+#include "portal/PortalGuard.h"
 #include "portal/PortalLogic.h"
 #include "portal/PortalText.h"
 
@@ -98,6 +100,124 @@ void test_rssi_quality() {
     TEST_ASSERT_EQUAL(1, rssiQuality(-75));
     TEST_ASSERT_EQUAL(0, rssiQuality(-76));
     TEST_ASSERT_EQUAL(0, rssiQuality(-100));
+}
+
+// The Host header must name the device's own address: that is what stops DNS
+// rebinding (a page makes its own name resolve here, then reads the JSON or the
+// progress). Setup mode answers to the access point's address only; home mode
+// to the station IP and the mDNS name.
+void test_portal_host_allowed() {
+    static const char* const kSetup[] = {"192.168.4.1"};
+    static const char* const kHome[] = {"192.168.1.50", "tamagotcho.local"};
+    TEST_ASSERT_TRUE(portalHostAllowed("192.168.4.1", kSetup, 1));
+    TEST_ASSERT_TRUE(portalHostAllowed("192.168.4.1:80", kSetup, 1));
+    // No Host header at all is an HTTP/1.0 client (curl --http1.0), not a page.
+    TEST_ASSERT_TRUE(portalHostAllowed("", kSetup, 1));
+    TEST_ASSERT_TRUE(portalHostAllowed(nullptr, kSetup, 1));
+    TEST_ASSERT_FALSE(portalHostAllowed("192.168.4.1:8080", kSetup, 1));
+    TEST_ASSERT_FALSE(portalHostAllowed("evil.example", kSetup, 1));
+    TEST_ASSERT_FALSE(portalHostAllowed("192.168.4.1.evil.example", kSetup, 1));
+    TEST_ASSERT_FALSE(portalHostAllowed("192.168.4.10", kSetup, 1));
+    TEST_ASSERT_FALSE(portalHostAllowed("evil.example/192.168.4.1", kSetup, 1));
+    // Home mode: the station IP, and the mDNS name in any case, with a port of
+    // 80 and a trailing dot (a fully qualified name).
+    TEST_ASSERT_TRUE(portalHostAllowed("192.168.1.50", kHome, 2));
+    TEST_ASSERT_TRUE(portalHostAllowed("TAMAGOTCHO.local", kHome, 2));
+    TEST_ASSERT_TRUE(portalHostAllowed("tamagotcho.local.", kHome, 2));
+    TEST_ASSERT_TRUE(portalHostAllowed("tamagotcho.local:80", kHome, 2));
+    TEST_ASSERT_TRUE(portalHostAllowed("192.168.1.50:80", kHome, 2));
+    TEST_ASSERT_FALSE(portalHostAllowed("tamagotcho.local:81", kHome, 2));
+    TEST_ASSERT_FALSE(portalHostAllowed("192.168.1.51", kHome, 2));
+    TEST_ASSERT_FALSE(portalHostAllowed("tamagotcho.local.evil.example", kHome, 2));
+    // A stale mDNS name while mDNS is off: the caller passes setup's list.
+    TEST_ASSERT_FALSE(portalHostAllowed("tamagotcho.local", kSetup, 1));
+}
+
+// Everything that changes something is a POST, and a browser sends the Origin
+// of the page that made it: only this portal's own page may.
+void test_portal_origin_allowed() {
+    static const char* const kHome[] = {"192.168.1.50", "tamagotcho.local"};
+    // The page's own forms and its POST /time script.
+    TEST_ASSERT_TRUE(portalOriginAllowed("http://192.168.1.50", nullptr, kHome, 2));
+    TEST_ASSERT_TRUE(portalOriginAllowed("http://192.168.1.50:80", nullptr, kHome, 2));
+    TEST_ASSERT_TRUE(portalOriginAllowed("http://Tamagotcho.local", "http://x/", kHome, 2));
+    // Another site, a sandboxed page, or a scheme the portal does not serve.
+    TEST_ASSERT_FALSE(portalOriginAllowed("http://evil.example", nullptr, kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("null", nullptr, kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("https://192.168.1.50", nullptr, kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("http://192.168.1.50.evil.example", nullptr, kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("http://evil.example/192.168.1.50", nullptr, kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("http://u:p@192.168.1.50", nullptr, kHome, 2));
+    // No Origin (an older browser): the Referer's host decides, path ignored.
+    TEST_ASSERT_TRUE(portalOriginAllowed(nullptr, "http://192.168.1.50/", kHome, 2));
+    TEST_ASSERT_TRUE(portalOriginAllowed("", "http://tamagotcho.local/#adv", kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed(nullptr, "http://evil.example/x", kHome, 2));
+    TEST_ASSERT_FALSE(portalOriginAllowed("", "https://192.168.1.50/", kHome, 2));
+    // With both, the Origin is the browser's answer and must match.
+    TEST_ASSERT_FALSE(portalOriginAllowed("http://evil.example", "http://192.168.1.50/", kHome, 2));
+    // Neither: curl, an old browser, or a script that gains nothing by lying.
+    TEST_ASSERT_TRUE(portalOriginAllowed(nullptr, nullptr, kHome, 2));
+    TEST_ASSERT_TRUE(portalOriginAllowed("", "", kHome, 2));
+}
+
+// The URL of "download from a URL" is split here, so no decoded CR or LF (the
+// form's %0d%0a) can reach the HTTP client's request line.
+void test_parse_portal_url() {
+    PortalUrl u;
+    TEST_ASSERT_TRUE(parsePortalUrl("http://192.168.1.10/n5-en.tgc", &u));
+    TEST_ASSERT_EQUAL_STRING("192.168.1.10", u.host.c_str());
+    TEST_ASSERT_EQUAL(80, u.port);
+    TEST_ASSERT_EQUAL_STRING("/n5-en.tgc", u.path.c_str());
+    TEST_ASSERT_EQUAL_STRING("n5-en.tgc", u.name.c_str());
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com:8080/a/b.TGC", &u));
+    TEST_ASSERT_EQUAL(8080, u.port);
+    TEST_ASSERT_EQUAL_STRING("b.TGC.tgc", u.name.c_str());  // ".tgc" is the only suffix
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com:8080/a/b.tgc?x=1#y", &u));
+    TEST_ASSERT_EQUAL(8080, u.port);
+    TEST_ASSERT_EQUAL_STRING("/a/b.tgc", u.path.c_str());
+    TEST_ASSERT_EQUAL_STRING("b.tgc", u.name.c_str());
+    // No path, an empty last segment and a name without ".tgc".
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com", &u));
+    TEST_ASSERT_EQUAL_STRING("/", u.path.c_str());
+    TEST_ASSERT_EQUAL_STRING("download.tgc", u.name.c_str());
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com/decks/", &u));
+    TEST_ASSERT_EQUAL_STRING("download.tgc", u.name.c_str());
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com/decks/n5", &u));
+    TEST_ASSERT_EQUAL_STRING("n5.tgc", u.name.c_str());
+    // Another scheme, no host, userinfo, a bad port.
+    TEST_ASSERT_FALSE(parsePortalUrl("https://example.com/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("ftp://example.com/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http:///n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://user@example.com/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://user:pw@example.com/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com:0/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com:/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com:65536/n5.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com:8x/n5.tgc", &u));
+    // The review's request-line injection: the form decodes %0d%0a before the
+    // portal sees it, and the decoded CR and LF are refused (isHttpUrl). Left
+    // encoded, the bytes reach HTTPClient as the escapes, not as a request line.
+    TEST_ASSERT_FALSE(parsePortalUrl(
+        "http://192.168.1.1/x\r\nX-Evil: 1\r\n\r\nPOST /apply HTTP/1.1\r\nHost: r\r\n\r\n/z.tgc", &u));
+    TEST_ASSERT_TRUE(parsePortalUrl(
+        "http://192.168.1.1/x%0d%0aX-Evil:%201%0d%0a%0d%0aPOST%20/apply%20HTTP/1.1%0d%0aHost:%20"
+        "r%0d%0a%0d%0a/z.tgc",
+        &u));
+    TEST_ASSERT_EQUAL_STRING("z.tgc", u.name.c_str());
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/a b.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/a\tb.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/a\x7f" "b.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://exa mple.com/n5.tgc", &u));
+    // The file-name rule is shared with the deck list (an upload may not hide).
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/.hidden.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/a..b.tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/.tgc", &u));
+    // The remote server's path is its own business: only the name is ours.
+    TEST_ASSERT_TRUE(parsePortalUrl("http://example.com/a/b/../../x.tgc", &u));
+    TEST_ASSERT_EQUAL_STRING("x.tgc", u.name.c_str());
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/" + std::string(60, 'a') + ".tgc", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("", &u));
+    TEST_ASSERT_FALSE(parsePortalUrl("http://example.com/n5.tgc", nullptr));
 }
 
 // Every page string exists in both tables and the Spanish one translates all
@@ -214,6 +334,9 @@ int main() {
     RUN_TEST(test_page_lang);
     RUN_TEST(test_catalog_order_lang);
     RUN_TEST(test_rssi_quality);
+    RUN_TEST(test_portal_host_allowed);
+    RUN_TEST(test_portal_origin_allowed);
+    RUN_TEST(test_parse_portal_url);
     RUN_TEST(test_page_text_complete);
     RUN_TEST(test_page_footer_formats);
     RUN_TEST(test_page_card_formats);
