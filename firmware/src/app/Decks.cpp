@@ -34,12 +34,18 @@ String gCurrentPack;
 // it for a stable menu order.
 void listPacks(std::vector<String>& out) { tgc::storage::listDecks(out); }
 
+// The same deck: the same file name in either place, without regard to case
+// (the card's FAT ignores it; tgc::sameDeckFile()).
+bool sameDeck(const String& a, const String& b) {
+    return tgc::sameDeckFile(std::string(a.c_str()), std::string(b.c_str()));
+}
+
 // The deck of `path`'s file name in `packs` -- the same deck in the other
 // place, after a move, a pulled card or a download that replaced it -- or "".
+// The entry is the name the disk has, so a case-only difference is resolved here.
 String sameDeckIn(const std::vector<String>& packs, const String& path) {
-    const std::string name = tgc::fileNameOf(path.c_str());
     for (const String& p : packs)
-        if (tgc::fileNameOf(p.c_str()) == name) return p;
+        if (sameDeck(p, path)) return p;
     return String();
 }
 
@@ -95,6 +101,11 @@ const char* cardNote() {
     return nullptr;
 }
 
+// A note under the top of the deck list, set by the open that asked for it (the
+// deck that did not open); null otherwise. The card's trouble shows instead
+// when it is null.
+const char* gDeckListNote = nullptr;
+
 // A deck on the card whose reads failed (deckReadTick()): the times in a row,
 // and when the last one was.
 int gCardStrikes = 0;
@@ -125,9 +136,10 @@ void drawDecks() {
     const int getDecksRow = packs + 1;
     gDeckList.setCount(packs + 2);  // + "Updates" and "Get decks"
     const bool wide = wideRows();
-    // The card's trouble on top, in captions (one line in landscape).
+    // The card's trouble (or the deck that did not open) on top, in captions (one
+    // line in landscape).
     int top = kHeaderH;
-    if (const char* note = cardNote())
+    if (const char* note = gDeckListNote ? gDeckListNote : cardNote())
         top += 3 + 10 * drawCaptionLines(d, note, kGutter, kHeaderH + 3, W - 2 * kGutter, 2,
                                          tgc::theme::kWarn);
     layoutList(gDeckList, top, H - kHintH, wide ? layout().row1H : layout().row2H);
@@ -156,7 +168,7 @@ void drawDecks() {
             row.labelColor = tgc::theme::kAccentHi;
         } else {
             const tgc::PackInfo& info = gPackInfo[i];
-            const bool loaded = gPacks[i] == gCurrentPack;
+            const bool loaded = sameDeck(gPacks[i], gCurrentPack);
             if (info.name[0]) {
                 row.label = info.name;
             } else {
@@ -237,9 +249,7 @@ bool loadPack(const String& path) {
 // delete failed), or the same deck in the other place, or falls back to
 // another deck when it is gone. True when it closed the loaded deck.
 bool closePackIfLoaded(const String& path) {
-    if (!gPack->isOpen() ||
-        tgc::fileNameOf(path.c_str()) != tgc::fileNameOf(gCurrentPack.c_str()))
-        return false;
+    if (!gPack->isOpen() || !sameDeck(path, gCurrentPack)) return false;
     gRender.end();
     gPack->close();
     gSource.reset();
@@ -296,15 +306,16 @@ bool portalPacksChanged() {
 // Opens the deck list with the loaded pack focused. `mountCard`: a card put
 // in since (none mounted) is mounted first and the device's decks move to it
 // (app/CardMove).
-void openDecks(bool mountCard) {
+void openDecks(bool mountCard, const char* note) {
     if (mountCard) mountCardOnOpen();
     int sel = 0;
     for (size_t i = 0; i < gPacks.size(); ++i)
-        if (gPacks[i] == gCurrentPack) sel = static_cast<int>(i);
+        if (sameDeck(gPacks[i], gCurrentPack)) sel = static_cast<int>(i);
     if (gPacks.empty()) sel = 1;  // no deck to focus: "Get decks", not "Updates"
     gDeckList.setCount(static_cast<int>(gPacks.size()) + 2);  // + "Updates" and "Get decks"
     gDeckList.reset(sel);
     gPackInfoFor.clear();  // read the headers again (drawDecks())
+    gDeckListNote = note;
     gScreen = Screen::Decks;
     drawScreen();
 }
@@ -338,9 +349,19 @@ void selectPack() {
         showNextItem();
         return;
     }
-    // The deck did not open: back to what was on screen (the old deck stays).
-    gScreen = gBeforeMenu == Screen::Intro ? Screen::Intro : Screen::Quiz;
-    drawScreen();
+    // The deck did not open. With a deck still open (the old one stays), back to
+    // what was on screen.
+    if (gPack->isOpen()) {
+        gScreen = gBeforeMenu == Screen::Intro ? Screen::Intro : Screen::Quiz;
+        drawScreen();
+        return;
+    }
+    // No deck open (none was, or the renderer ran out of memory and closed the
+    // new one): the queue of the closed deck goes, and the deck list says so.
+    // Continue in the settings home then returns here (Settings.cpp).
+    gQueue.rebuild(*gPack, gSrs, gRng);
+    gBeforeMenu = Screen::Decks;
+    openDecks(false, ui().errOpenPack);
 }
 
 }  // namespace
@@ -382,6 +403,7 @@ void deckReadTick(uint32_t now) {
 
 // loop() on the deck list (handleInput()).
 void decksLoop(int a, int b) {
+    gDeckListNote = nullptr;  // the note is for the first press
     if (a == 1) {
         gDeckList.setCount(static_cast<int>(gPacks.size()) + 2);  // + "Updates" and "Get decks"
         moveListFocus(gDeckList);

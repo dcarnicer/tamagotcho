@@ -228,7 +228,8 @@ and heap figures of §6 remain open.
 - `storage/DeckFiles` (pure, `test_storage`): the deck paths of the two
   places (`/packs/<file>` and `/sd/tamagotcho/decks/<file>`; `placeOf()` reads
   the place from the path), the listing filter (`*.tgc`, not hidden: no temp,
-  no Mac `._` file), the merge by file name (`mergeDecks()`), the move's room
+  no Mac `._` file), the merge by file name, without regard to ASCII case since FAT ignores it
+  (`mergeDecks()`, `deckNameEquals()`, `sameDeckFile()`), the move's room
   rule (`moveFit()`), the reserves (`kCardReserveBytes` 256 KB: the progress
   copy plus cluster rounding; LittleFS keeps its 96 KB) and the GB of About
   (`formatGb()`, GiB rounded down).
@@ -276,6 +277,12 @@ The core gives a FAT file a 4 KB stdio buffer; a deck opened for reading on
 the card gets 512 bytes (one sector: less heap, no 4 KB read behind each
 glyph). The first mount of a card whose FSINFO has no free count reads the
 whole FAT once (logged in ms); FatFs writes the count back on the next write.
+
+**Names are case-insensitive.** FAT ignores case, so `N5-en.tgc` on the card
+is `n5-en.tgc`: the same deck for the deck list, the loaded deck, a catalog's
+duplicate rows (the first is kept) and a closing before a replace. A deck
+found under another case is taken under the name the disk has. Two files in
+LittleFS whose names differ only in case stay two files there.
 
 **Which copy wins.** With the same file name in both places, the deck list
 shows and loads LittleFS's copy (§3.6: the device's copy is the one it used

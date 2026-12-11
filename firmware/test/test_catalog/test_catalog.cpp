@@ -245,6 +245,22 @@ void test_one_bad_record_does_not_hide_the_rest() {
     TEST_ASSERT_EQUAL(2u, r.skipped);
 }
 
+// "n5-en" and "N5-EN" are one file on the card (FAT): the first row keeps the
+// name, the later one (even with another digest) is a duplicate and skipped.
+void test_duplicate_names_ignore_case() {
+    const std::string other = "DC4B83C07F8CDCA6CCCBE77306936D340A4404DD6DFF57AD38FEBFADF83EEE75";
+    const std::string text = std::string(kTag) + record("n5-en") + "\n" +
+                             record("N5-EN", "en", "79", "703123", other) + "\n" +
+                             record("n5-En", "en", "79", "703123", other) + "\n" +
+                             record("n5-es") + "\n";
+    const CatalogParse r = parse(text);
+    TEST_ASSERT_EQUAL(static_cast<int>(CatalogError::Ok), static_cast<int>(r.error));
+    TEST_ASSERT_EQUAL(2u, r.entries.size());
+    TEST_ASSERT_EQUAL_STRING("n5-en", r.entries[0].name.c_str());
+    TEST_ASSERT_EQUAL_STRING("n5-es", r.entries[1].name.c_str());
+    TEST_ASSERT_EQUAL(2u, r.skipped);
+}
+
 void test_accepts_edge_values() {
     const std::string upper = "DC4B83C07F8CDCA6CCCBE77306936D340A4404DD6DFF57AD38FEBFADF83EEE75";
     const CatalogParse r = parse(withRecord(record(std::string(43, 'n'), "", "65535", "5242880", upper,
@@ -490,6 +506,7 @@ int main() {
     RUN_TEST(test_empty_catalog_is_ok);
     RUN_TEST(test_skips_invalid_records);
     RUN_TEST(test_one_bad_record_does_not_hide_the_rest);
+    RUN_TEST(test_duplicate_names_ignore_case);
     RUN_TEST(test_accepts_edge_values);
     RUN_TEST(test_titles);
     RUN_TEST(test_caps_the_entry_count);

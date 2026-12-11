@@ -273,7 +273,7 @@ void resetSharedPreview() {
     listPacks(packs);
     std::vector<uint32_t> all;
     for (const String& p : packs) {
-        if (p == gCurrentPack) continue;
+        if (sameDeck(p, gCurrentPack)) continue;
         // A deck that does not read shares nothing in the preview (a count only;
         // the reset itself forgets this deck's kanji whatever the others have).
         std::vector<uint32_t> cps;

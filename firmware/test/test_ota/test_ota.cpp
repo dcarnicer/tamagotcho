@@ -69,6 +69,13 @@ void test_version_parse() {
                             "v0.7.0\n", "vx.y.z"})
         TEST_ASSERT_FALSE_MESSAGE(parseFirmwareVersion(std::string(bad), &v), bad);
     TEST_ASSERT_FALSE(parseFirmwareVersion(nullptr, 6, &v));
+    // No leading zeros: "v0.08.0" would otherwise be the release v0.8.0 spelled
+    // differently. A lone 0 is a number.
+    for (const char* bad : {"v0.07.0", "v00.7.0", "v0.7.00", "v0.8.01", "v01.0.0"})
+        TEST_ASSERT_FALSE_MESSAGE(parseFirmwareVersion(std::string(bad), &v), bad);
+    TEST_ASSERT_TRUE(parseFirmwareVersion(std::string("v0.0.0"), &v));
+    TEST_ASSERT_TRUE(parseFirmwareVersion(std::string("v10.20.30"), &v));
+    TEST_ASSERT_EQUAL_UINT32(30u, v.patch);
 }
 
 void test_version_order() {
@@ -85,7 +92,6 @@ void test_version_order() {
     TEST_ASSERT_TRUE(cmp("v0.10.0", "v0.9.0") > 0);
     TEST_ASSERT_TRUE(cmp("v0.7.10", "v0.7.9") > 0);
     TEST_ASSERT_TRUE(cmp("v1.0.0", "v0.99.99") > 0);
-    TEST_ASSERT_EQUAL(0, cmp("v0.07.0", "v0.7.0"));
 }
 
 // ---------------------------------------------------------------- the parser
@@ -209,7 +215,7 @@ void test_version_line() {
     m = parse(h + "version\tv0.7.0\n" + appLine("sticks3") + "version\tv0.7.1\n");
     TEST_ASSERT_EQUAL(static_cast<int>(ManifestError::BadVersion), static_cast<int>(m.error));
     TEST_ASSERT_TRUE(m.apps.empty());  // no partial reads
-    for (const char* v : {"0.7.0", "v0.7", "v0.7.0-rc1", "dev", "", "v0.7.0 "}) {
+    for (const char* v : {"0.7.0", "v0.7", "v0.7.0-rc1", "dev", "", "v0.7.0 ", "v0.07.0"}) {
         const std::string text = h + "version\t" + v + "\n" + appLine("sticks3");
         TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(ManifestError::BadVersion),
                                   static_cast<int>(errorOf(text)), v);
@@ -360,6 +366,21 @@ void test_offer_dev() {
     TEST_ASSERT_EQUAL(kOffer, verdict(m, input("dev", true)));
 }
 
+// The bypass: a rolled-back v0.8.0 and a manifest that spells the same release
+// "v0.08.0" (newer than v0.7.0 by value). The spelling is refused, so the
+// manifest is refused as a whole and nothing is offered.
+void test_offer_rolled_back_spelling() {
+    const std::string h = kHeader;
+    const ManifestParse zeros = parse(h + "version\tv0.08.0\n" + appLine("m5stack"));
+    TEST_ASSERT_EQUAL(static_cast<int>(ManifestError::BadVersion), static_cast<int>(zeros.error));
+    TEST_ASSERT_EQUAL(static_cast<int>(OfferVerdict::BadManifest),
+                      verdict(zeros, input("v0.7.0", false, "v0.8.0")));
+    // The plain spelling of the rolled-back release is still refused as an offer.
+    const ManifestParse m = parse(h + "version\tv0.8.0\n" + appLine("m5stack"));
+    TEST_ASSERT_EQUAL(static_cast<int>(OfferVerdict::RolledBack),
+                      verdict(m, input("v0.7.0", false, "v0.8.0")));
+}
+
 void test_offer_rolled_back_no_image_too_large() {
     const ManifestParse m = parse(specExample());
     // The version the device came back from is never offered again ...
@@ -407,6 +428,7 @@ int main() {
     RUN_TEST(test_release_builds);
     RUN_TEST(test_offer_release);
     RUN_TEST(test_offer_dev);
+    RUN_TEST(test_offer_rolled_back_spelling);
     RUN_TEST(test_offer_rolled_back_no_image_too_large);
     return UNITY_END();
 }

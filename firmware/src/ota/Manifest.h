@@ -37,7 +37,8 @@ struct FirmwareVersion {
 
 // Exactly "v" and three non-negative decimal integers separated by dots,
 // nothing before or after ("v0.7.0"; not "0.7.0", "v0.7", "v0.7.0-3-gabc1234",
-// "dev"). Each number fits in 32 bits.
+// "dev", and no leading zero in a number: "v0.07.0"). Each number fits in 32
+// bits.
 bool parseFirmwareVersion(const char* s, size_t len, FirmwareVersion* out);
 bool parseFirmwareVersion(const std::string& s, FirmwareVersion* out);
 // Numeric order: negative when a < b, 0 when equal, positive when a > b.

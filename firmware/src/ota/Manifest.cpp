@@ -76,6 +76,9 @@ bool parseFirmwareVersion(const char* s, size_t len, FirmwareVersion* out) {
     for (int k = 0; k < 3; ++k) {
         size_t end = pos;
         while (end < len && s[end] != '.') ++end;
+        // No leading zeros ("v0.08.0" is not spelled like "v0.8.0"): a release
+        // has one name, so the rolled-back and up-to-date checks can compare text.
+        if (end - pos > 1 && s[pos] == '0') return false;
         if (!parseU32(s + pos, end - pos, &part[k])) return false;
         // Two dots exactly: after the patch number the text must end.
         if ((k < 2) != (end < len)) return false;
