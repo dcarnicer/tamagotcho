@@ -75,7 +75,10 @@ offsets, as `pio run -t upload` does, keeps NVS.
   happened.
 
 **The network side exists too.** `platform/NetFetch` downloads over HTTPS
-against the root CAs of `RootCerts.h`, follows GitHub's redirects, checks
+against the root CAs of `RootCerts.h`, reads the response head itself (no
+HTTPClient: its header reads could not be bounded) under a 30 s budget for the
+connect, the redirects and the head, follows at most five redirects that keep
+the request's scheme (GitHub's release redirects are https to https), checks
 size and SHA-256 while streaming, reports progress and can be cancelled; it
 writes into a temp file only. Measured on the Cardputer ADV (no PSRAM),
 v0.6.0: 278 KB in 9.6 s including the TLS handshake (about 30 KB/s), so a

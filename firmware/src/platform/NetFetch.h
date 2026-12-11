@@ -15,7 +15,9 @@
 //
 // HTTPS verifies the server against the small root-CA set in RootCerts.h
 // (never setInsecure()); redirects are followed (GitHub release assets redirect
-// to another host).
+// to another host), at most five hops, each with the same scheme as the request.
+// The request (connect, redirects, response head) has a wall-clock budget of its
+// own, so a server that trickles its headers cannot hold the device.
 //
 // The body loop -- the request, the timeouts, the size and SHA-256 checks while
 // it streams, the progress and the cancel -- is fetchToSink(), which writes into
@@ -51,12 +53,16 @@ enum class FetchStatus : uint8_t {
     Http,          // the server answered with a status other than 200
     WriteFailed,   // cannot create or write the temp file
     Stalled,       // no data for the idle timeout, the total budget ran out, or the
-                   // connection closed before the announced length
+                   // connection closed before the announced length (or, without one,
+                   // before the text body's last line feed)
     Cancelled,     // the progress callback asked to stop
     SizeMismatch,  // the body length differs from the expected size
     HashMismatch,  // the SHA-256 differs from the expected digest
     InvalidPack,   // not a pack (magic or PackReader probe failed)
     RenameFailed,  // the validated temp could not replace the destination
+    NoMemory,      // a buffer of the body's size could not be allocated
+    BadResponse,   // the response head or body is not one this client reads: a
+                   // redirect loop, a chunked body, an over-long header line
     NoSlot,        // firmware: no update slot (not our partition layout, platform/Ota.h)
     BadImage,      // firmware: the update library refused the image (magic, verification)
 };
@@ -68,8 +74,9 @@ struct FetchResult {
     size_t bytes = 0;       // body bytes received
     bool bodyStarted = false;   // the sink took the body (the temp file was opened, the
                                 // update slot begun): the body was being written
-    bool packsChanged = false;  // the decks changed: success, or the old pack was
-                                // removed before a failed rename
+    bool packsChanged = false;  // the decks changed: success, or the destination was
+                                // moved away and could not be put back (FAT, see
+                                // storage::replaceFile())
 };
 
 // Called after every received chunk (and once with done = 0 before the body).
@@ -84,7 +91,8 @@ struct PackFetchRequest {
     uint32_t expectBytes = 0;               // exact size from a catalog; 0 = unknown
     const uint8_t* expectSha256 = nullptr;  // 32-byte digest from a catalog; nullptr = unchecked
     uint32_t idleTimeoutMs = 5000;          // no data for this long -> Stalled
-    uint32_t totalTimeoutMs = 60000;        // whole body budget -> Stalled
+    uint32_t totalTimeoutMs = 60000;        // whole body budget -> Stalled (the
+                                            // request head has its own budget)
     // Send HTTP/1.0 so the server cannot answer with a chunked body (the stream
     // is read raw). Off for the portal (unchanged requests), on for Get decks.
     bool http10 = false;
@@ -129,8 +137,11 @@ struct FetchBodyRequest {
 // has (`bodyStarted` says whether it began).
 FetchResult fetchToSink(const FetchBodyRequest& req, FetchSink& sink);
 
-// Blocking GET of a small text resource (the deck catalog) into `out`, at most
-// `maxBytes`; http:// or https://, HTTP/1.0, redirects followed.
+// Blocking GET of a small text resource (the deck catalog, the firmware
+// manifest) into `out`, at most `maxBytes`; http:// or https://, HTTP/1.0,
+// redirects followed. `timeoutMs` bounds the whole request. A body without a
+// Content-Length must end with a line feed, as both formats do; one that does
+// not is Stalled (a dropped link also reads as a close).
 FetchResult fetchText(const String& url, size_t maxBytes, uint32_t timeoutMs, std::string* out);
 
 // The deck catalog is a few KB; anything larger is not a catalog.

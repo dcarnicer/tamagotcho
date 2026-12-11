@@ -49,6 +49,21 @@ bool sameDeckFile(const std::string& a, const std::string& b) {
     return deckNameEquals(fileNameOf(a), fileNameOf(b));
 }
 
+std::string replacedPathOf(const std::string& path) {
+    const size_t slash = path.rfind('/');
+    const std::string dir = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    return dir + "." + fileNameOf(path) + ".old";
+}
+
+bool replacedNameOf(const std::string& fileName, std::string* original) {
+    static const std::string kSuffix = ".old";
+    if (fileName.size() <= 1 + kSuffix.size() || fileName[0] != '.') return false;
+    if (fileName.compare(fileName.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0)
+        return false;
+    if (original) *original = fileName.substr(1, fileName.size() - 1 - kSuffix.size());
+    return true;
+}
+
 std::vector<DeckFile> mergeDecks(const std::vector<DeckFile>& device,
                                  const std::vector<DeckFile>& card) {
     std::vector<DeckFile> out = device;

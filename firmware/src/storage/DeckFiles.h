@@ -72,6 +72,15 @@ struct DeckFile {
     DeckPlace place = DeckPlace::Device;
 };
 
+// The old copy of a destination while a FAT replace is under way
+// (platform/Storage.h replaceFile()): "<folder>/.<name>.old", hidden like the
+// temps. A boot that finds one restores it when its destination is missing and
+// deletes it when the destination exists.
+std::string replacedPathOf(const std::string& path);
+// The destination's file name when `fileName` is an old copy's name
+// (".n5-en.tgc.old" gives "n5-en.tgc"); false for any other name.
+bool replacedNameOf(const std::string& fileName, std::string* original);
+
 // The deck list from the two folders' decks: one entry per file name, sorted
 // by it. With the same name in both places the device's copy is the one
 // listed (and loaded): it is the one the device wrote last (a download made

@@ -110,8 +110,15 @@ change.
 The download and upload paths keep their rules (a temp next to the
 destination, checked, then renamed over it; the loaded deck closed first;
 docs/decisions.md 2026-10-24 "The portal can replace and delete the loaded
-deck"). FAT renames do not overwrite, so the old file is removed first, as on
-LittleFS. The free-space check reads the card's free space; the per-pack cap
+deck"). Every replace of a file goes through one helper, `storage::replaceFile()`:
+LittleFS renames over the destination in one step (`lfs_rename` replaces it in
+one metadata commit). FAT renames do not overwrite, so there the destination
+moves to its old-copy name `.<name>.old` first, the temp is renamed into its
+place, and the old copy is deleted. A power cut in between leaves the old copy
+under its hidden name; the next card mount puts it back when the destination
+is missing (the new file never arrived) and deletes it when the destination
+exists. A failed rename puts the old copy back at once. The free-space check
+reads the card's free space; the per-pack cap
 (`kCatalogMaxPackBytes`, 5 MiB) stays, since it is about the reader, not the
 storage.
 
@@ -141,9 +148,10 @@ it later), each `/packs/<name>.tgc` on LittleFS moves to
    are not tried either: the card is full).
 2. Check the copy: the same size and SHA-256 as the source (`PackHash`), and
    the pack probe (`validatePackFile`).
-3. Rename the temp over the card's `<name>.tgc` (removing a card copy of the
-   same name first: the device's own copy is the one it used last, e.g. an
-   update fetched while the card was out), then remove the LittleFS file.
+3. Replace the card's `<name>.tgc` with the temp (`replaceFile()`, §3.3; the
+   card copy of the same name goes: the device's own copy is the one it used
+   last, e.g. an update fetched while the card was out), then remove the
+   LittleFS file.
 4. If the moved deck is the one NVS `pack` names, `pack` is rewritten to its
    new path, so the same deck opens.
 

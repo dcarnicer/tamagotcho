@@ -157,6 +157,19 @@ void test_format_gb() {
     TEST_ASSERT_EQUAL_STRING("29", small);
 }
 
+void test_replaced_names() {
+    TEST_ASSERT_EQUAL_STRING("/packs/.n5-en.tgc.old", replacedPathOf("/packs/n5-en.tgc").c_str());
+    TEST_ASSERT_EQUAL_STRING("/sd/tamagotcho/.progress.bin.old",
+                             replacedPathOf("/sd/tamagotcho/progress.bin").c_str());
+    std::string orig;
+    TEST_ASSERT_TRUE(replacedNameOf(".n5-en.tgc.old", &orig));
+    TEST_ASSERT_EQUAL_STRING("n5-en.tgc", orig.c_str());
+    TEST_ASSERT_FALSE(replacedNameOf("n5-en.tgc.old", nullptr));  // visible: not ours
+    TEST_ASSERT_FALSE(replacedNameOf(".old", nullptr));
+    TEST_ASSERT_FALSE(replacedNameOf(".n5-en.tgc", nullptr));
+    TEST_ASSERT_FALSE(replacedNameOf(".fetch.tmp", nullptr));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_paths);
@@ -165,5 +178,6 @@ int main() {
     RUN_TEST(test_merge);
     RUN_TEST(test_move_fit);
     RUN_TEST(test_format_gb);
+    RUN_TEST(test_replaced_names);
     return UNITY_END();
 }

@@ -1,14 +1,22 @@
 // HTTP(S) downloads; see NetFetch.h. Arduino/ESP32 only.
+//
+// The request is written and its response head read here, not by HTTPClient:
+// HTTPClient reads each header line with no bound on its length or the time
+// (its timeout restarts on every line) and follows redirects inside the call,
+// so no deadline could reach it. The body is read from the same connection.
 #include "platform/NetFetch.h"
 
-#include <HTTPClient.h>
+#include "net/HttpHead.h"
+
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string>
 
 #include "pack/PackReader.h"
 #include "platform/FsPackSource.h"
@@ -25,17 +33,22 @@ namespace tgc {
 
 namespace {
 
-constexpr uint16_t kHttpTimeoutMs = 8000;            // per read (HTTPClient)
-constexpr int32_t kTlsConnectTimeoutMs = 10000;      // TCP connect + TLS socket timeout
-constexpr unsigned long kTlsHandshakeTimeoutS = 15;  // whole handshake
-constexpr uint32_t kTextIdleMs = 10000;
+constexpr int32_t kConnectMs = 10000;         // TCP connect, and the TLS socket's timeout
+constexpr uint32_t kTlsHandshakeMaxS = 15;    // the whole TLS handshake
+constexpr uint32_t kRequestMs = 30000;        // connect, redirects and the response head (fetchToSink)
+constexpr uint32_t kTextIdleMs = 10000;       // fetchText: no data for this long -> Stalled
+constexpr int kHttpOk = 200;
+constexpr uint8_t kMaxRedirects = 5;          // hops followed for one request
+// Internal RAM kept free beyond a text buffer's growth (the TLS state, the
+// lwIP buffers): std::string::reserve() aborts on a failed allocation here.
+constexpr size_t kTextHeapMarginBytes = 4096;
 
 // WiFiClientSecure as in this core (Arduino-ESP32 4.0.0; the same code was in
 // 3.3.12 and 2.0.17), minus a close(0).
 // stop_ssl_socket() ends by zeroing the whole context, socket number included,
 // so the socket reads 0, not -1, after a stop. Every request stops its client
-// more than once (HTTPClient::end(), then ~HTTPClient(), then the client's own
-// destructor), and the second stop() saw socket 0 >= 0 and called close(0):
+// more than once (the redirect hop, the end of the request, then the client's
+// own destructor), and the second stop() saw socket 0 >= 0 and called close(0):
 // the first time that closed stdin, from then on whatever file had taken
 // descriptor 0 -- after a download, the reloaded deck, so the next request
 // left it unreadable (docs/decisions.md, 2026-10-21). An lwIP socket is never
@@ -55,17 +68,32 @@ private:
     }
 };
 
+// A millis() instant. The comparison survives the 49-day wrap of millis().
+struct Deadline {
+    uint32_t at = 0;
+    static Deadline in(uint32_t ms) {
+        Deadline d;
+        d.at = millis() + ms;
+        return d;
+    }
+    bool passed() const { return static_cast<int32_t>(millis() - at) >= 0; }
+    uint32_t leftMs() const { return passed() ? 0 : at - millis(); }
+};
+
 // One request's transport: a plain client, or a TLS client that verifies the
-// server against kRootCaPem. Declare it before the HTTPClient that uses it, so
-// the HTTPClient is destroyed (and stops the client) first.
+// server against kRootCaPem. Declare it before the connection that uses it, so
+// the connection is destroyed (and stopped) first.
 class Transport {
 public:
-    WiFiClient* open(bool https) {
+    // A new client for one hop. The TLS handshake may take up to what is left of
+    // the request's budget (at least a second, at most kTlsHandshakeMaxS).
+    WiFiClient* open(bool https, uint32_t leftMs) {
         if (https) {
             tls_.reset(new (std::nothrow) TlsClient);
             if (!tls_) return nullptr;
             tls_->setCACert(kRootCaPem);
-            tls_->setHandshakeTimeout(kTlsHandshakeTimeoutS);
+            const uint32_t s = std::min(std::max<uint32_t>((leftMs + 999) / 1000, 1), kTlsHandshakeMaxS);
+            tls_->setHandshakeTimeout(s);
             return tls_.get();
         }
         plain_.reset(new (std::nothrow) WiFiClient);
@@ -86,71 +114,161 @@ private:
     std::unique_ptr<WiFiClient> plain_;
 };
 
-// Prepares `http` for a GET of `url` (following redirects) and sends it.
-// Returns false when the URL could not even be parsed (`code` untouched);
-// otherwise `code` is the HTTP status or a negative HTTPClient error, and a TLS
-// failure is recorded in res->tlsError.
-bool sendGet(HTTPClient& http, Transport& transport, const String& url, bool http10, int* code,
-             FetchResult* res) {
-    const bool https = url.startsWith("https://");
-    WiFiClient* client = transport.open(https);
-    if (!client) {
-        *code = HTTPC_ERROR_TOO_LESS_RAM;
-        return true;
+// The caller's cancel poll while the request is in flight. It is the progress
+// callback called with done = 0 (netProgress() polls the buttons and redraws, and
+// a press cancels), at most every kPollMs, so a press works while the head is
+// read. A false answer cancels.
+constexpr uint32_t kPollMs = 100;
+
+struct Poll {
+    FetchProgressFn fn = nullptr;
+    void* ctx = nullptr;
+    size_t total = 0;
+    bool polled = false;
+    uint32_t lastMs = 0;
+
+    bool cancelled() {
+        if (!fn) return false;
+        const uint32_t now = millis();
+        if (polled && now - lastMs < kPollMs) return false;
+        polled = true;
+        lastMs = now;
+        return !fn(0, total, ctx);
     }
-    http.setTimeout(kHttpTimeoutMs);
-    if (https) http.setConnectTimeout(kTlsConnectTimeoutMs);
-    // GitHub release assets answer 302 to another host; both are https, which
-    // HTTPClient follows with the same (verifying) client.
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    if (http10) http.useHTTP10(true);
-    if (!http.begin(*client, url)) return false;
-    if (https) logNetHeap("before TLS");
-    *code = http.GET();
-    if (*code < 0) res->tlsError = transport.tlsError();
-    if (https) logNetHeap("after TLS connect");
+};
+
+// Reads the response head: the bytes up to and including its blank line, at most
+// http::kMaxHeadBytes. Stalled when the deadline passes or the connection ends
+// first, Cancelled when the poll says so.
+FetchStatus readHeadText(WiFiClient& c, Deadline end, Poll& poll, std::string* text) {
+    text->clear();
+    for (;;) {
+        if (end.passed()) return FetchStatus::Stalled;
+        if (poll.cancelled()) return FetchStatus::Cancelled;
+        const int avail = c.available();
+        if (avail < 0) return FetchStatus::Stalled;
+        if (avail == 0) {
+            if (!c.connected()) return FetchStatus::Stalled;
+            delay(1);
+            continue;
+        }
+        const int ch = c.read();
+        if (ch < 0) return FetchStatus::Stalled;
+        text->push_back(static_cast<char>(ch));
+        if (text->size() > http::kMaxHeadBytes) return FetchStatus::BadResponse;
+        // The head ends with a blank line: LF LF, or LF CR LF.
+        const size_t n = text->size();
+        if (ch == '\n' && n >= 2 &&
+            ((*text)[n - 2] == '\n' || (n >= 3 && (*text)[n - 2] == '\r' && (*text)[n - 3] == '\n')))
+            return FetchStatus::Ok;
+    }
+}
+
+// An open request: the transport, the connection the body is read from, and
+// what the response head said. `code` and `tlsError` are kept for the caller's
+// result whatever happened.
+struct Exchange {
+    Transport transport;
+    WiFiClient* client = nullptr;
+    int code = 0;
+    int tlsError = 0;
+    long size = -1;
+};
+
+void closeExchange(Exchange* ex) {
+    if (ex->client) ex->client->stop();
+}
+
+// Connects to `start`, sends the GET and reads the response head, following
+// redirects (at most kMaxRedirects, each hop with the same scheme as the first
+// URL: http::redirectTarget()). Everything, the redirects included, must finish
+// before `end`, and `poll` may cancel it. Ok leaves `ex->client` open at the body
+// of a 200 answer, `ex->size` its length.
+FetchStatus openGet(const String& start, bool http10, Deadline end, Poll& poll, Exchange* ex) {
+    http::Url url;
+    if (!http::parseUrl(std::string(start.c_str()), &url)) return FetchStatus::BadUrl;
+    for (uint8_t hop = 0;; ++hop) {
+        if (end.passed()) return FetchStatus::Stalled;
+        if (poll.cancelled()) return FetchStatus::Cancelled;
+        if (ex->client) ex->client->stop();
+        ex->client = ex->transport.open(url.https, end.leftMs());
+        if (!ex->client) return FetchStatus::NoMemory;
+        if (url.https) logNetHeap("before TLS");
+        const uint32_t left = end.leftMs();
+        const int32_t connectMs = static_cast<int32_t>(std::max<uint32_t>(1, std::min<uint32_t>(kConnectMs, left)));
+        if (!ex->client->connect(url.host.c_str(), url.port, connectMs)) {
+            ex->tlsError = ex->transport.tlsError();
+            return ex->tlsError ? FetchStatus::Tls : FetchStatus::Connect;
+        }
+        if (url.https) logNetHeap("after TLS connect");
+
+        const std::string req = http::buildGetRequest(url, http10);
+        if (ex->client->write(reinterpret_cast<const uint8_t*>(req.data()), req.size()) != req.size())
+            return FetchStatus::Connect;
+
+        std::string text;
+        FetchStatus st = readHeadText(*ex->client, end, poll, &text);
+        if (st != FetchStatus::Ok) return st;
+        http::Head h;
+        if (http::parseHead(text, &h) != http::HeadError::Ok) return FetchStatus::BadResponse;
+        ex->code = h.code;
+        if (http::isRedirect(h.code) && !h.location.empty()) {
+            if (hop >= kMaxRedirects) return FetchStatus::BadResponse;
+            http::Url next;
+            if (!http::redirectTarget(url, h.location, &next)) return FetchStatus::BadUrl;
+            url = next;
+            continue;
+        }
+        if (h.code != kHttpOk) return FetchStatus::Http;
+        // A chunked (or otherwise coded) body is not decoded: the stream is read raw.
+        if (h.transferCoded) return FetchStatus::BadResponse;
+        ex->size = h.size;
+        return FetchStatus::Ok;
+    }
+}
+
+// Reserves room in `s` for `need` bytes (at most `cap`, the caller's limit,
+// doubling the capacity up to it), only when the largest free block of internal
+// RAM can hold it with a margin. std::string::reserve() calls abort() on a failed
+// allocation under -fno-exceptions, so the check comes first.
+bool reserveText(std::string* s, size_t need, size_t cap) {
+    if (need <= s->capacity()) return true;
+    const size_t want = std::max(need, std::min(2 * s->capacity(), cap));
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < want + kTextHeapMarginBytes)
+        return false;
+    s->reserve(want);
     return true;
 }
 
-FetchStatus statusForCode(int code, int tlsError) {
-    if (code == HTTP_CODE_OK) return FetchStatus::Ok;
-    if (code > 0) return FetchStatus::Http;
-    return tlsError ? FetchStatus::Tls : FetchStatus::Connect;
-}
-
 // Streams the response body to `sink(const uint8_t*, size_t) -> FetchStatus`
-// until the announced length or, without one, until the server closes. A body
-// cut short of its announced length is a failure, not a short file.
+// until the announced length (`remaining` >= 0) or, without one (-1), until the
+// server closes. `end` bounds the whole body. A body cut short of its announced
+// length is Stalled, not a short file. An unsized body ends on a clean close only
+// as far as the connection API tells: a dropped link also reads as a close, so
+// callers that take unsized bodies check the format's own end (fetchText()).
 template <typename Sink>
-FetchStatus readBody(HTTPClient& http, int remaining, uint32_t idleMs, uint32_t totalMs,
-                     Sink&& sink) {
-    WiFiClient* stream = http.getStreamPtr();
+FetchStatus readBody(WiFiClient& c, long remaining, uint32_t idleMs, Deadline end, Sink&& sink) {
+    const bool sized = remaining >= 0;
     uint8_t buf[1024];
-    const bool sized = remaining > 0;
-    const uint32_t start = millis();
-    uint32_t lastData = start;
-    while (http.connected() && (remaining > 0 || remaining == -1)) {
-        if (millis() - start > totalMs) return FetchStatus::Stalled;
-        // WiFiClientSecure reports a closed (or failed) TLS session as a negative
-        // count; the length check after the loop tells a clean end from a cut.
-        const int avail = stream->available();
-        if (avail < 0) break;
+    uint32_t lastData = millis();
+    while (!sized || remaining > 0) {
+        if (end.passed()) return FetchStatus::Stalled;
+        const int avail = c.available();
+        if (avail < 0) return FetchStatus::Stalled;
         if (avail == 0) {
+            if (!c.connected()) break;
             if (millis() - lastData > idleMs) return FetchStatus::Stalled;
             delay(1);
             continue;
         }
-        size_t want = static_cast<size_t>(avail) > sizeof buf ? sizeof buf : static_cast<size_t>(avail);
-        if (sized && want > static_cast<size_t>(remaining)) want = static_cast<size_t>(remaining);
-        const int r = stream->read(buf, want);
+        size_t want = std::min<size_t>(static_cast<size_t>(avail), sizeof buf);
+        if (sized) want = std::min<size_t>(want, static_cast<size_t>(remaining));
+        const int r = c.read(buf, want);
         if (r <= 0) return FetchStatus::Stalled;
         lastData = millis();
         const FetchStatus s = sink(buf, static_cast<size_t>(r));
         if (s != FetchStatus::Ok) return s;
-        if (sized) {
-            remaining -= r;
-            if (remaining <= 0) break;
-        }
+        if (sized) remaining -= r;
     }
     return (sized && remaining > 0) ? FetchStatus::Stalled : FetchStatus::Ok;
 }
@@ -168,8 +286,8 @@ void logNetHeap(const char* what) {
 namespace {
 
 // A pack download's body: the temp file `tmp`, within the free space (the
-// destination's reserve kept) and the caller's cap. The caller removes the
-// temp on any failure.
+// destination's reserve kept) and the caller's cap. The caller checks the
+// file's size and removes the temp on any failure.
 class PackFileSink : public FetchSink {
 public:
     PackFileSink(const String& tmp, size_t freeBytes, size_t reserve, size_t maxBytes)
@@ -206,28 +324,24 @@ private:
 
 FetchResult fetchToSink(const FetchBodyRequest& req, FetchSink& sink) {
     FetchResult res;
-    Transport transport;
-    HTTPClient http;
-    int code = 0;
-    if (!sendGet(http, transport, req.url, req.http10, &code, &res)) {
-        res.status = FetchStatus::BadUrl;
+    Exchange ex;
+    Poll poll{req.progress, req.progressCtx, req.expectBytes};
+    FetchStatus st = openGet(req.url, req.http10, Deadline::in(kRequestMs), poll, &ex);
+    res.httpCode = ex.code;
+    res.tlsError = ex.tlsError;
+    if (st != FetchStatus::Ok) {
+        res.status = st;
+        closeExchange(&ex);
         return res;
     }
-    res.httpCode = code;
-    if (code != HTTP_CODE_OK) {
-        res.status = statusForCode(code, res.tlsError);
-        http.end();
-        return res;
-    }
-    const int remaining = http.getSize();
-    FetchStatus st = FetchStatus::Ok;
+    const long remaining = ex.size;
     if (remaining > 0 && req.expectBytes && static_cast<uint32_t>(remaining) != req.expectBytes)
         st = FetchStatus::SizeMismatch;
     else
-        st = sink.begin(remaining);
+        st = sink.begin(static_cast<int>(remaining));
     if (st != FetchStatus::Ok) {
         res.status = st;
-        http.end();
+        closeExchange(&ex);
         return res;
     }
     res.bodyStarted = true;
@@ -240,7 +354,7 @@ FetchResult fetchToSink(const FetchBodyRequest& req, FetchSink& sink) {
     if (st == FetchStatus::Ok && req.progress && !req.progress(0, total, req.progressCtx))
         st = FetchStatus::Cancelled;
     if (st == FetchStatus::Ok) {
-        st = readBody(http, remaining, req.idleTimeoutMs, req.totalTimeoutMs,
+        st = readBody(*ex.client, remaining, req.idleTimeoutMs, Deadline::in(req.totalTimeoutMs),
                       [&](const uint8_t* p, size_t n) {
                           const FetchStatus s = sink.write(p, n);
                           if (s != FetchStatus::Ok) return s;
@@ -251,7 +365,7 @@ FetchResult fetchToSink(const FetchBodyRequest& req, FetchSink& sink) {
                           return FetchStatus::Ok;
                       });
     }
-    http.end();
+    closeExchange(&ex);
     res.bytes = written;
 
     // The body must match the expected size and digest exactly.
@@ -311,9 +425,13 @@ FetchResult fetchPackFile(const PackFetchRequest& req, DeckPlace place) {
     res = fetchToSink(body, sink);
     sink.close();
 
+    // The file must hold what arrived: the last bytes are written at close, where
+    // a full card fails without an error the sink saw (docs/microsd.md §3.5).
+    FetchStatus st = res.status;
+    if (st == FetchStatus::Ok && storage::fileSize(tmp) != static_cast<long>(res.bytes))
+        st = FetchStatus::WriteFailed;
     // Integrity (fetchToSink: size and digest) before structure: then any
     // download must look like a pack.
-    FetchStatus st = res.status;
     if (st == FetchStatus::Ok && (res.bytes < 4 || !validatePackFile(tmp)))
         st = FetchStatus::InvalidPack;
     if (st != FetchStatus::Ok) {
@@ -322,15 +440,14 @@ FetchResult fetchPackFile(const PackFetchRequest& req, DeckPlace place) {
         return res;
     }
 
-    // A FAT rename does not overwrite, a LittleFS one not over an open file:
-    // the old pack goes first (the caller closed it if it is the loaded deck).
-    const bool hadDst = storage::removeIfExists(dst);
-    if (!storage::renameFile(tmp, dst)) {
+    // The validated temp replaces the destination in one step (storage::
+    // replaceFile(): LittleFS renames over it, the card keeps the old copy until
+    // the new one is in place).
+    bool changed = false;
+    if (!storage::replaceFile(tmp, dst, &changed)) {
         storage::removeIfExists(tmp);
-        // The old pack was already removed, so the decks did change: the app
-        // must rescan rather than keep a handle to a file that is gone.
         res.status = FetchStatus::RenameFailed;
-        res.packsChanged = hadDst;
+        res.packsChanged = changed;
         return res;
     }
     // The new copy is the one to list: one of the same name in the other place
@@ -347,39 +464,36 @@ FetchResult fetchText(const String& url, size_t maxBytes, uint32_t timeoutMs, st
         res.status = FetchStatus::BadUrl;
         return res;
     }
-    Transport transport;
-    HTTPClient http;
-    int code = 0;
-    if (!sendGet(http, transport, url, /*http10=*/true, &code, &res)) {
-        res.status = FetchStatus::BadUrl;
-        return res;
-    }
-    res.httpCode = code;
-    if (code != HTTP_CODE_OK) {
-        res.status = statusForCode(code, res.tlsError);
-        http.end();
-        return res;
-    }
-    const int remaining = http.getSize();
-    if (remaining > 0 && static_cast<size_t>(remaining) > maxBytes) {
-        res.status = FetchStatus::TooLarge;
-        http.end();
-        return res;
-    }
-    out->reserve(remaining > 0 ? static_cast<size_t>(remaining) : 1024u);
-    res.bodyStarted = true;
-    const FetchStatus st =
-        readBody(http, remaining, kTextIdleMs, timeoutMs, [&](const uint8_t* p, size_t n) {
+    // One budget for the whole request: connect, redirects, head and body.
+    const Deadline end = Deadline::in(timeoutMs);
+    Exchange ex;
+    Poll poll;
+    FetchStatus st = openGet(url, /*http10=*/true, end, poll, &ex);
+    res.httpCode = ex.code;
+    res.tlsError = ex.tlsError;
+    if (st == FetchStatus::Ok && ex.size >= 0 && static_cast<size_t>(ex.size) > maxBytes)
+        st = FetchStatus::TooLarge;
+    if (st == FetchStatus::Ok && ex.size > 0 &&
+        !reserveText(out, static_cast<size_t>(ex.size), maxBytes))
+        st = FetchStatus::NoMemory;
+    if (st == FetchStatus::Ok) {
+        res.bodyStarted = true;
+        st = readBody(*ex.client, ex.size, kTextIdleMs, end, [&](const uint8_t* p, size_t n) {
             if (out->size() + n > maxBytes) return FetchStatus::TooLarge;
+            if (!reserveText(out, out->size() + n, maxBytes)) return FetchStatus::NoMemory;
             out->append(reinterpret_cast<const char*>(p), n);
             return FetchStatus::Ok;
         });
-    http.end();
-    res.bytes = out->size();
-    if (st != FetchStatus::Ok) {
-        out->clear();
-        res.status = st;
     }
+    // Without a length, a body that ends mid-line was cut (a dropped link reads
+    // as a close). The catalog and the manifest end every line with LF
+    // (tools/pack-builder catalog.py, tools/release/firmware_manifest.py).
+    if (st == FetchStatus::Ok && ex.size < 0 && (out->empty() || out->back() != '\n'))
+        st = FetchStatus::Stalled;
+    closeExchange(&ex);
+    res.bytes = out->size();
+    if (st != FetchStatus::Ok) out->clear();
+    res.status = st;
     return res;
 }
 
@@ -432,6 +546,8 @@ const char* fetchStatusString(FetchStatus s) {
         case FetchStatus::HashMismatch: return "sha256 mismatch";
         case FetchStatus::InvalidPack: return "not a valid pack";
         case FetchStatus::RenameFailed: return "rename failed";
+        case FetchStatus::NoMemory: return "out of memory";
+        case FetchStatus::BadResponse: return "unexpected response";
         case FetchStatus::NoSlot: return "no update slot";
         case FetchStatus::BadImage: return "image rejected";
     }
