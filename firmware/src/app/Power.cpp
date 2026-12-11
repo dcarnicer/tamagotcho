@@ -239,9 +239,16 @@ void powerTick(uint32_t now) {
         }
         return;
     }
-    uint32_t idle = now - gLastInputAt;
+    // `now` is the loop turn's start; a blocking step in this turn's handler
+    // (a catalog read, a join) may have set a timestamp after it, which counts
+    // as no idle time, not as a 49-day wrap of now - since.
+    const auto since = [now](uint32_t at) -> uint32_t {
+        const int32_t d = static_cast<int32_t>(now - at);
+        return d > 0 ? static_cast<uint32_t>(d) : 0u;
+    };
+    uint32_t idle = since(gLastInputAt);
     if (gPortal.active()) {
-        const uint32_t http = now - gPortal.lastActivityMs();
+        const uint32_t http = since(gPortal.lastActivityMs());
         if (http < idle) idle = http;
     }
     // A download, catalog read or join counts as activity, and so does the end
@@ -250,7 +257,7 @@ void powerTick(uint32_t now) {
     // (HomeWifi::kConnectTimeoutMs), longer than the dim.
     if (gHome.active() || gDateSync != DateSync::None) {
         if (gHome.state() == tgc::HomeWifi::State::Connecting) gNetActivityAt = now;
-        const uint32_t net = now - gNetActivityAt;
+        const uint32_t net = since(gNetActivityAt);
         if (net < idle) idle = net;
     }
     if (!gDimmed && idle >= kDimAfterMs) {

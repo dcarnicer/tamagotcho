@@ -4270,7 +4270,11 @@ decision are listed at the end.
   its build day and is rebuilt when the day rolls over while the device is
   awake.
 - **Device.** The idle timer restarts when a blocking network step ends and
-  when the boot hands over its first screen. The erase-filesystem prompt
+  when the boot hands over its first screen. `powerTick()` takes the loop
+  turn's start time, which such a step leaves behind its own timestamp:
+  a timestamp later than "now" counts as no idle time. (Without that, on
+  the StickS3 the Get decks list went dark and dropped the radio right after
+  every catalog read: `now - gLastInputAt` wrapped.) The erase-filesystem prompt
   needs the button seen up before a hold counts. An NVS brightness outside
   the picker's levels falls back to the default. The critical-battery wake
   keeps the UI language (a `UiLang` index in RTC memory). The Cardputer's
@@ -4311,8 +4315,14 @@ decision are listed at the end.
 - **NetFetch reads the response head itself.** HTTPClient restarted its
   timeout on every header line, read lines without a bound and followed
   redirects inside `GET()`, so no deadline could reach them. Now connect,
-  redirects and head share one 30 s budget, header lines are capped at 1 KB
-  and the head at 8 KB, at most five same-scheme redirects are followed
+  redirects and head share one 30 s budget, the head is capped at 16 KB and
+  the lines the client reads (status, Content-Length, Location,
+  Transfer-Encoding) at 4 KB each; any other header is skipped whatever its
+  length. (The first version capped every line at 1 KB and the head at 8 KB:
+  on the StickS3 every GitHub request failed, since GitHub's redirect carries
+  a 4,204-byte Content-Security-Policy line and a 920-byte signed Location,
+  5,738 bytes in all; a native test keeps that shape.) At most five
+  same-scheme redirects are followed
   (relative `Location` paths are refused; GitHub's are absolute), chunked
   bodies are refused (`BadResponse`), and the caller's cancel is polled
   during the head too. The pure parts (URL, redirects, head, request text)
