@@ -21,9 +21,10 @@ on:
         type: boolean
         default: false
 
-# Releases are not cancelled by a newer run of the same ref.
+# One run per release tag at a time: a tag push and a manual run for the same
+# tag must not publish at once. Releases are not cancelled by a newer run.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 # Least privilege by default; only the publish job asks for contents: write.
@@ -36,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
       decks_catalog: ${{ steps.decks.outputs.catalog }}
     steps:
       # Get decks reads the decks release named in the firmware's default
@@ -72,8 +74,16 @@ jobs:
             echo "error: release tag must be vMAJOR.MINOR.PATCH (got '$tag')" >&2
             exit 1
           fi
+          # An existing tag is built from the commit it names, so the images
+          # and the version string belong to that tag. A new tag is created at
+          # this run's commit (the release job's --target), so build that.
+          ref=""
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            ref="refs/tags/$tag"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "resolved release tag: $tag"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "resolved release tag: $tag (build ref: ${ref:-$GITHUB_SHA})"
 
   firmware:
     name: Firmware (${{ matrix.name }})
@@ -105,7 +115,11 @@ jobs:
     env:
       TGC_VERSION: ${{ needs.resolve.outputs.tag }}
     steps:
+      # An existing tag builds from the tag, not from the ref that dispatched
+      # the run; a new tag is created at this run's commit.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
@@ -248,6 +262,7 @@ jobs:
       # the manifest's script, platformio.ini and the partition tables.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.resolve.outputs.ref || github.sha }}
           sparse-checkout: |
             docs/releases
             docs/images
@@ -287,9 +302,10 @@ jobs:
 
       - name: Write release notes
         env:
+          TAG: ${{ needs.resolve.outputs.tag }}
           DECKS_CATALOG: ${{ needs.resolve.outputs.decks_catalog }}
         run: |
-          tag="${{ needs.resolve.outputs.tag }}"
+          tag="$TAG"
           whatsnew="repo/docs/releases/${tag}.md"
           {
           cat <<MD
@@ -403,5 +419,8 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" --title "Tamagotcho ${TAG}" --notes-file notes.md dist/*
+            # A new tag is created at the commit the images were built from
+            # (the resolve job's ref), never at the default branch head.
+            gh release create "$TAG" --title "Tamagotcho ${TAG}" \
+              --target "$GITHUB_SHA" --notes-file notes.md dist/*
           fi
