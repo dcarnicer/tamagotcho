@@ -103,10 +103,7 @@ Moved moveOne(const tgc::DeckFile& deck) {
     ok = ok && tgc::storage::fileSize(tmp) == static_cast<long>(deck.bytes);
     ok = ok && tgc::storage::sha256(tmp, got) && std::memcmp(want, got, sizeof want) == 0;
     ok = ok && tgc::validatePackFile(tmp);
-    if (ok) {
-        tgc::storage::removeIfExists(dst);  // FAT renames do not overwrite
-        ok = tgc::storage::renameFile(tmp, dst);
-    }
+    if (ok) ok = tgc::storage::replaceFile(tmp, dst);
     if (!ok) {
         tgc::storage::removeIfExists(tmp);
         return Moved::Failed;

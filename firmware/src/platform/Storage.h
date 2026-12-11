@@ -66,14 +66,22 @@ long fileSize(const String& path);  // -1 when there is no such file
 inline bool exists(const String& path) { return fileSize(path) >= 0; }
 bool removeFile(const String& path);
 bool removeIfExists(const String& path);  // true when a file was removed
-// Within one filesystem only. A FAT rename does not overwrite: the caller
-// removes the destination first, as on LittleFS.
+// Within one filesystem only. A FAT rename does not overwrite (LittleFS's does).
 bool renameFile(const String& from, const String& to);
+// The one "replace a file" operation: `to` becomes `from` (both in one place) and
+// `from` is gone. LittleFS renames over `to` in one step. On the card `to` is
+// first moved to its old-copy name (storage/DeckFiles.h replacedPathOf()) and
+// that copy is deleted once `from` is in place; a failure puts the old copy back.
+// True when `to` now holds `from`. `destChanged` (optional) says whether `to` is
+// gone or changed although the call failed (the old copy could not go back), so
+// the caller rescans the decks.
+bool replaceFile(const String& from, const String& to, bool* destChanged = nullptr);
 bool sha256(const String& path, uint8_t out[32]);
 // Copies `from` to `to` (any two places) in 4 KB chunks. `digest` (optional)
 // gets the SHA-256 of the bytes read, `progress` (optional) the bytes so far
-// after each chunk. True when every byte arrived; on failure `to` may be left
-// partial, and the caller removes it.
+// after each chunk. True when every byte arrived and `to` holds them all (its
+// size is checked after the close); on failure `to` may be left partial, and
+// the caller removes it.
 using CopyProgressFn = void (*)(size_t done, void* ctx);
 bool copyFile(const String& from, const String& to, uint8_t digest[32] = nullptr,
               CopyProgressFn progress = nullptr, void* ctx = nullptr);
@@ -88,7 +96,8 @@ bool makeDecksDir(DeckPlace place);
 // it with a deck of at most 5 MB); 0 for the card while none is mounted.
 size_t freeBytes(DeckPlace place);
 // Removes the deck writers' temps in `place` (a power cut or a pulled card
-// leaves them, up to 5 MB each).
+// leaves them, up to 5 MB each). On the card also settles the old copies of
+// interrupted replaces (replaceFile()).
 void removeTemps(DeckPlace place);
 
 // The deck of file name `file` the deck list shows: LittleFS's copy, else the

@@ -286,7 +286,32 @@ bool copyFile(const String& from, const String& to, uint8_t digest[32], CopyProg
     in.close();
     out.flush();
     out.close();
-    return ok && done == expected;
+    // The flush and close report nothing, and a full card fails the last bytes
+    // there: the file must hold every byte that was copied.
+    return ok && done == expected && fileSize(to) == static_cast<long>(expected);
+}
+
+bool replaceFile(const String& from, const String& to, bool* destChanged) {
+    if (destChanged) *destChanged = false;
+    // LittleFS: rename() replaces an existing file in one metadata commit
+    // (lfs_rename, lfs.h), so a power cut leaves the old file or the new one.
+    if (!onCard(to)) return renameFile(from, to);
+    // FAT: rename() does not overwrite. The destination moves aside first, and
+    // a power cut in between leaves it under its old-copy name, which the next
+    // card mount puts back (removeTemps()) or deletes once the new file is there.
+    const String old = String(replacedPathOf(std::string(to.c_str())).c_str());
+    if (exists(to)) {
+        removeIfExists(old);
+        if (!renameFile(to, old)) return false;
+        if (destChanged) *destChanged = true;
+    }
+    if (renameFile(from, to)) {
+        removeIfExists(old);
+        return true;
+    }
+    // The new file did not make it: the old one goes back.
+    if (exists(old) && renameFile(old, to) && destChanged) *destChanged = false;
+    return false;
 }
 
 DeckPlace writePlace() { return gState == CardState::Mounted ? DeckPlace::Card : DeckPlace::Device; }
@@ -316,14 +341,39 @@ size_t freeBytes(DeckPlace place) {
     return freeB > 0xFFFFFFFFull ? static_cast<size_t>(0xFFFFFFFFu) : static_cast<size_t>(freeB);
 }
 
+// The old copies replaceFile() left on the card in `dir` (a VFS folder): the
+// destination missing, the old copy goes back; the destination there, the old
+// copy goes.
+void settleReplaced(const std::string& dir) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    std::vector<std::string> names;
+    for (struct dirent* e = readdir(d); e; e = readdir(d)) names.push_back(e->d_name);
+    closedir(d);
+    for (const std::string& name : names) {
+        std::string original;
+        if (!replacedNameOf(name, &original)) continue;
+        const String old = String((dir + "/" + name).c_str());
+        const String to = String((dir + "/" + original).c_str());
+        if (exists(to)) {
+            if (removeIfExists(old)) Serial.printf("fs: removed stale %s\n", old.c_str());
+        } else if (renameFile(old, to)) {
+            Serial.printf("fs: restored %s after an interrupted replace\n", to.c_str());
+        }
+    }
+}
+
 void removeTemps(DeckPlace place) {
     for (const char* name : {kFetchTmpName, kUploadTmpName, kMoveTmpName}) {
         const String tmp = deckPathFor(place, name);
         if (removeIfExists(tmp)) Serial.printf("fs: removed stale %s\n", tmp.c_str());
     }
-    if (place == DeckPlace::Card && gState == CardState::Mounted &&
-        fsRemoveIfExists(gCard, kCardProgressTmp))
-        Serial.printf("fs: removed stale %s%s\n", kCardMount, kCardProgressTmp);
+    if (place == DeckPlace::Card && gState == CardState::Mounted) {
+        if (fsRemoveIfExists(gCard, kCardProgressTmp))
+            Serial.printf("fs: removed stale %s%s\n", kCardMount, kCardProgressTmp);
+        settleReplaced(std::string(kCardMount) + kCardAppDir);
+        settleReplaced(decksFolder(DeckPlace::Card));
+    }
 }
 
 String installedPath(const String& file) {
@@ -397,10 +447,7 @@ bool writeProgressCopy() {
     const String tmp = String(kCardMount) + kCardProgressTmp;
     const String copy = String(kCardMount) + kCardProgressCopy;
     bool ok = copyFile(state, tmp);
-    if (ok) {
-        removeIfExists(copy);  // FAT renames do not overwrite
-        ok = renameFile(tmp, copy);
-    }
+    if (ok) ok = replaceFile(tmp, copy);
     if (!ok) removeIfExists(tmp);
     Serial.printf("[sd] progress copy %s: %s (%ld bytes, %u ms)\n", copy.c_str(),
                   ok ? "written" : "failed", ok ? fileSize(copy) : -1L,
