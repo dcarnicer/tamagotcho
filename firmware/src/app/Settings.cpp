@@ -18,6 +18,7 @@
 #include "app/Progress.h"
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
+#include "app/SrsSave.h"
 #include "app/Stats.h"
 #include "app/UiStrings.h"
 #include "app/WifiMenu.h"
@@ -215,10 +216,8 @@ void backToMenu() {
 
 void openMenu() {
     gAdvance.cancel();  // back on a revealed answer, a press goes on
-    if (gDirty) {  // entering the menu is a flush point (docs/srs.md section 4)
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    // Entering the menu is a flush point (docs/srs.md section 4).
+    if (gDirty) saveProgress(millis());
     gBeforeMenu = gScreen;
     gScreen = Screen::Menu;
     gMenuPage = st::Page::Home;

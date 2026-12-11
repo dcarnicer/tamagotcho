@@ -125,21 +125,31 @@ def _candidates(cards: list, word_data: tuple) -> tuple[dict, dict]:
     return cands, load_word_info(paths.JMDICT_GZ)
 
 
+def _example_skip(table: dict) -> frozenset:
+    """The words that are never an example, in every deck language: the skip
+    rows of the Spanish reference table and of the deck language's own `table`
+    (docs/example-words.md). Raises ValueError for a malformed reference table."""
+    from .words import load_gloss_table, skip_words
+
+    return skip_words(load_gloss_table(paths.EXAMPLE_GLOSSES_ES)) | skip_words(table)
+
+
 def _example_words(cards: list, lang: str, word_data: tuple,
                    table_path: Path | None) -> list | None:
     """`build --example-words`: each card's words with the deck language's
     glosses (words.py), or None after printing an error."""
-    from .words import example_words, load_gloss_table, pick_words, skip_words
+    from .words import example_words, load_gloss_table, pick_words
 
     table = {}
-    if table_path is not None and Path(table_path).exists():
-        try:
+    try:
+        if table_path is not None:
             table = load_gloss_table(table_path)
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            return None
+        skip = _example_skip(table)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return None
     cands, info = _candidates(cards, word_data)
-    picks = pick_words(cards, cands, info, skip_words(table))
+    picks = pick_words(cards, cands, info, skip)
     words = example_words(picks, info, lang, table)
     kinds = sum(len(ps) for ps in picks)
     n = sum(len(ws) for ws in words)
@@ -226,7 +236,11 @@ def cmd_build(a) -> int:
             return 2
         new = None
         if paths.KANJI_JSON.exists():
-            new = load_new_jlpt(paths.KANJI_JSON)
+            try:
+                new = load_new_jlpt(paths.KANJI_JSON)
+            except ValueError as e:
+                print(f"error: {e}", file=sys.stderr)
+                return 2
         else:
             print("warning: kanji.json missing, mapping old 4-level JLPT (lossy)", file=sys.stderr)
         # The order becomes the new-card order on the device: school order for
@@ -294,7 +308,10 @@ def cmd_build(a) -> int:
                   f"{kun} of {len(cards)} cards; on'yomi dropped for {on_drop}, kun'yomi "
                   f"for {kun_drop} (nothing worth asking)")
         if reorder_meanings:
-            own = [(c.meanings, meanings_before[c.codepoint]) for c in cards if not c.fallback_en]
+            # A card with no meaning in this language (a kanji KANJIDIC2 gives
+            # readings only, no English) has nothing to compare.
+            own = [(c.meanings, meanings_before[c.codepoint]) for c in cards
+                   if not c.fallback_en and c.meanings and meanings_before[c.codepoint]]
             first = sum(1 for n, o in own if n[0] != o[0])
             kept = sum(1 for n, o in own if set(n) != set(o[:len(n)]))
             print(f"meaning order ({a.lang}): first meaning changed for {first} of {len(cards)} "
@@ -353,7 +370,7 @@ def cmd_sync_glosses(a) -> int:
     level."""
     from .kanjidic import JOYO_GRADES, load_new_jlpt, make_cards, parse_kanji_file, parse_kanjidic
     from .words import (KIND_NAME, GlossRow, append_rows, load_freedict_ordered,
-                        load_gloss_table, load_wikdict_ordered, pick_words, skip_words,
+                        load_gloss_table, load_wikdict_ordered, pick_words,
                         translate, translate_wikdict)
 
     if bool(a.kanji_file) == bool(a.jlpt or a.joyo):
@@ -370,7 +387,11 @@ def cmd_sync_glosses(a) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     all_raw = parse_kanjidic(paths.KANJIDIC_GZ)
-    new = load_new_jlpt(paths.KANJI_JSON)
+    try:
+        new = load_new_jlpt(paths.KANJI_JSON)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     jlpt, grades = set(a.jlpt or []), set(JOYO_GRADES) if a.joyo else set()
     raw = all_raw
     if a.kanji_file:
@@ -403,7 +424,7 @@ def cmd_sync_glosses(a) -> int:
         print("error: no cards selected", file=sys.stderr)
         return 1
     cands, info = _candidates(cards, word_data)
-    picks = pick_words(cards, cands, info, skip_words(table))
+    picks = pick_words(cards, cands, info, _example_skip(table))
     unskipped = pick_words(cards, cands, info)
 
     def level_of(c) -> str:

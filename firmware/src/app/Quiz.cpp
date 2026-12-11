@@ -91,6 +91,12 @@ Screen nextItem() {
         tgc::QueueItem item;
         if (!gQueue.next(&item)) return Screen::Done;
         if (item.kind == tgc::ItemKind::Intro) {
+            // A card that cannot be asked in any mode gets no intro: the
+            // learning record introduce() would write is due forever (a
+            // one-card deck, or cards sharing their only gloss and reading,
+            // offers no question to follow it).
+            if (!tgc::canAsk(*gPack, item.cardIndex, gRng, gReadingTurn.want(), gOnKana))
+                continue;
             if (prepareIntro(item.cardIndex)) return Screen::Intro;
             continue;  // unreadable card: the next item
         }
@@ -125,8 +131,25 @@ Screen nextItem() {
     }
 }
 
+// Rebuilds the queue when the SRS day moved since it was built (a rollover
+// while the device stays awake, docs/srs.md section 5), with the study-more
+// override that still applies. False when the day did not move.
+bool rebuildIfDayChanged() {
+    if (!gPack->isOpen() || !gQueue.dayChanged()) return false;
+    gQueue.rebuild(*gPack, gSrs, gRng, extraNewToday());
+    return true;
+}
+
 void showNextItem() {
-    const Screen s = nextItem();
+    const bool dayRebuilt = rebuildIfDayChanged();
+    Screen s = nextItem();
+    if (s == Screen::Done && !dayRebuilt) {
+        // The soft session cap (Queue::kSessionCap) may have cut the queue
+        // short with cards still due: rebuild once, with the study-more
+        // override in force but granting no new cards, and carry on.
+        gQueue.rebuild(*gPack, gSrs, gRng, extraNewToday());
+        s = nextItem();
+    }
     if (s == Screen::Done) {
         showDone();
         return;
@@ -139,6 +162,18 @@ void refreshAfterRebuild(Screen& s, bool keepQuestion) {
     const bool open = s == Screen::Intro ||
                       (!keepQuestion && ((s == Screen::Quiz && !gRevealed) || s == Screen::Done));
     if (open) s = nextItem();
+}
+
+bool dayRolloverTick() {
+    // Only the quiz and the done screen: an open intro or detail card is left
+    // alone (the new queue would refuse the intro's report; the detail card's
+    // answer is already given), and showNextItem() rebuilds when it advances.
+    if (gScreen != Screen::Quiz && gScreen != Screen::Done) return false;
+    if (gScreen == Screen::Quiz && gRevealed) return false;
+    if (!rebuildIfDayChanged()) return false;
+    refreshAfterRebuild(gScreen);
+    if (!gScreenOff) drawScreen();
+    return true;
 }
 
 // The card of the question on screen. False when there is none to draw or
@@ -562,17 +597,11 @@ void holdAction(uint32_t pressedAt) {
     const uint32_t raw = pressedAt - gShownAt;
     const uint32_t nav = static_cast<uint32_t>(gNavTaps) * kNavAllowanceMs;
     const uint32_t rt_ms = raw > nav ? raw - nav : 0;
-    tgc::Grade grade;
-    if (!correct)
-        grade = tgc::Grade::Again;
-    else if (rt_ms >= gSrs.slowMs())
-        grade = tgc::Grade::Hard;
-    else
-        grade = tgc::Grade::Good;
+    const tgc::Grade grade = tgc::gradeFor(correct, rt_ms, gSrs.slowMs());
 
     const float u01 = gRng.below(1000) / 1000.0f;
     gSrs.grade(card.codepoint, grade, gSrs.today(), static_cast<uint8_t>(gQ.mode), u01);
-    gSrs.addReviewMs(rt_ms);
+    gSrs.addAnswerMs(rt_ms);
     gQueue.answered(gQ.cardIndex, grade);
     ++gDirty;
     gLastAnswerAt = millis();
@@ -598,6 +627,9 @@ void holdAction(uint32_t pressedAt) {
 
 // loop() on the quiz screen (see above). `down`: a button is down now.
 void quizLoop(int a, int b, uint32_t pressedAt, uint32_t now, bool down) {
+    // A day that rolled over while the device stayed awake: rebuild and show
+    // the new queue's next item (or the done screen) at this safe point.
+    if (dayRolloverTick() && gScreen != Screen::Quiz) return;
     // A press ends the prompt's fade-in at once; otherwise the next step is
     // drawn when due (only the prompt box is pushed).
     if (gPromptFade < 3 && (a || b || down))

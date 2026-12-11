@@ -25,6 +25,7 @@
 #include "app/Remote.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/Stats.h"
 #include "app/Wifi.h"
 #include "app/WifiMenu.h"
@@ -215,10 +216,11 @@ void loop() {
             presentRegion(0, H - kHintH, W, kHintH);
     }
     keyTurn(t, swallowKeys || gSwallowInput);
-    if (gDirty >= 8 || (gDirty > 0 && t - gLastAnswerAt > 120000)) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    // 8 answers, or an idle 120 s (docs/srs.md section 4). A failed save keeps
+    // them pending and holds the next attempt off for the same window, so a
+    // full filesystem is not written and logged on every turn.
+    if ((gDirty >= 8 || (gDirty > 0 && t - gLastAnswerAt > 120000)) && saveRetryDue(t))
+        saveProgress(t);
     if ((gScreen == Screen::Quiz || gScreen == Screen::Intro) && !gScreenOff &&
         t - gBatteryCheckAt >= kBatteryCheckMs) {
         gBatteryCheckAt = t;

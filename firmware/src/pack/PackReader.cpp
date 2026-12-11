@@ -45,6 +45,19 @@ constexpr uint32_t kCardsPerBlock = 16;   // 512 bytes of card table
 constexpr uint32_t kGlyphsPerBlock = 32;  // 512 bytes of glyph table
 constexpr uint32_t kCardBlockSlots = 2;
 constexpr uint32_t kStrChunk = 64;        // a string is read this much at a time
+constexpr uint32_t kStrMax = 1024;        // a streamed string is cut here (docs/pack-format.md)
+
+// The longest prefix of s[0..len) that does not end inside a UTF-8 sequence.
+// Only the last three bytes can start a sequence that the end cuts.
+uint32_t utf8Prefix(const char* s, uint32_t len) {
+    for (uint32_t back = 1; back <= 3 && back <= len; ++back) {
+        const uint8_t b = static_cast<uint8_t>(s[len - back]);
+        if ((b & 0xC0) == 0x80) continue;  // a continuation byte: keep looking
+        const uint32_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+        return back < need ? len - back : len;
+    }
+    return len;
+}
 
 // (set, codepoint) as one ordered key. Code points are 21 bits, but a pack may
 // hold any u32, so the set goes above bit 31.
@@ -135,6 +148,7 @@ void PackReader::close() {
     hdr_ = PackHeader{};
     wordsTable_ = 0;
     wordEntrySize_ = 0;
+    strokeCursor_ = StrokeCursor{};
 }
 
 size_t PackReader::memoryBytes() const {
@@ -261,16 +275,27 @@ PackError PackReader::checkGlyphEntry(const Glyph& g, const Glyph* prev) const {
     if (g.set > kGlyphSetOption) return PackError::BadTable;
     if (prev && (g.set < prev->set || (g.set == prev->set && g.codepoint <= prev->codepoint)))
         return PackError::BadTable;
+    // Size: at most twice the set's nominal px (docs/pack-format.md, "Glyph
+    // limits"). The renderer keeps decoded bitmaps of sets 1-3, so this bounds
+    // each one; a set 3 without its own px uses set 2's.
+    const uint32_t nominal = g.set == kGlyphSetLarge   ? hdr_.largePx
+                             : g.set == kGlyphSetSmall ? hdr_.smallPx
+                             : g.set == kGlyphSetText  ? hdr_.textPx
+                             : hdr_.optionPx ? hdr_.optionPx
+                                             : hdr_.textPx;
+    if (g.width > 2u * nominal || g.height > 2u * nominal) return PackError::BadTable;
+    const size_t n = bitmapSize(g);
     if (g.encoding == kGlyphEncRaw) {
-        if (!inBounds(g.dataOff, bitmapSize(g), total)) return PackError::BadTable;
+        if (!inBounds(g.dataOff, n, total)) return PackError::BadTable;
     } else if (g.encoding == kGlyphEncRle && hdr_.version >= 2) {
         // The stream length is implied by its codes; it starts inside the glyph
         // data and is checked while decoding (readGlyphBitmap).
-        if (bitmapSize(g) == 0 || g.dataOff < hdr_.glyphDataOff || g.dataOff >= total)
-            return PackError::BadTable;
+        if (n == 0 || g.dataOff >= total) return PackError::BadTable;
     } else {
         return PackError::BadTable;  // unknown encoding, or RLE in a v1 pack
     }
+    // A glyph with pixels keeps its bitmap in the glyph bitmap section.
+    if (n > 0 && g.dataOff < hdr_.glyphDataOff) return PackError::BadTable;
     return PackError::Ok;
 }
 
@@ -476,6 +501,10 @@ PackError PackReader::checkStrokes() const {
     const uint32_t total = src_->size();
     if ((hd.strokeOff & 3u) || !inBounds(hd.strokeOff, static_cast<uint64_t>(hd.cardCount) * 4, total))
         return PackError::BadTable;
+    // Blocks come in card order after the index, each at or after the end of
+    // the previous one: no block is shared or overlapped, so every stroke entry
+    // is read once (docs/pack-format.md, "Placement and count").
+    uint64_t next = static_cast<uint64_t>(hd.strokeOff) + static_cast<uint64_t>(hd.cardCount) * 4;
     uint8_t idx[256];
     for (uint32_t i = 0; i < hd.cardCount;) {
         uint32_t m = hd.cardCount - i;
@@ -484,8 +513,11 @@ PackError PackReader::checkStrokes() const {
         for (uint32_t q = 0; q < m; ++q, ++i) {
             const uint32_t blk = rd32(idx + q * 4);
             if (blk == 0) continue;  // no stroke data for this card
-            const PackError e = checkStrokeBlock(blk, total);
+            if (blk < next) return PackError::BadTable;
+            uint16_t count = 0;
+            const PackError e = checkStrokeBlock(blk, total, &count);
             if (e != PackError::Ok) return e;
+            next = static_cast<uint64_t>(blk) + 8 + 8 * static_cast<uint64_t>(count);
         }
     }
     return PackError::Ok;
@@ -493,14 +525,17 @@ PackError PackReader::checkStrokes() const {
 
 // One card's stroke block: header, entries and (bounds of) every mask. v1 entries
 // carry an absolute offset per raw mask; v2 entries carry encoding and size, the
-// masks following each other from the block's data_off.
-PackError PackReader::checkStrokeBlock(uint32_t blk, uint32_t total) const {
+// masks following each other from the block's data_off. `count` receives the
+// block's stroke count.
+PackError PackReader::checkStrokeBlock(uint32_t blk, uint32_t total, uint16_t* countOut) const {
     if ((blk & 3u) || !inBounds(blk, 8, total)) return PackError::BadTable;
     uint8_t sh[8];
     if (!src_->read(blk, sh, 8)) return PackError::Io;
     const uint16_t count = rd16(sh);
+    *countOut = count;
     const uint16_t px = rd16(sh + 2);
     if (px == 0 || px != hdr_.largePx) return PackError::BadTable;
+    if (count > kMaxStrokeCount) return PackError::BadTable;
     if (!inBounds(blk + 8ull, static_cast<uint64_t>(count) * 8, total)) return PackError::BadTable;
     const bool v2 = hdr_.version >= 2;
     uint64_t cursor = rd32(sh + 4);  // v2: first mask
@@ -555,9 +590,15 @@ const char* PackReader::streamStr(uint32_t off) const {
     uint32_t len = 0;
     for (;;) {
         const uint32_t left = end - (off + len);
-        const uint32_t n = left < kStrChunk ? left : kStrChunk;
-        if (slot->cap < len + n + 1) {
-            const uint32_t cap = (len + n + 1 + 31) & ~31u;
+        uint32_t n = left < kStrChunk ? left : kStrChunk;
+        if (n > kStrMax - len) n = kStrMax - len;  // the cap: at most kStrMax bytes
+        // Grown geometrically (a string of N bytes is copied O(1) times, not
+        // once per chunk), never past the cap.
+        const uint32_t need = len + n + 1;
+        if (slot->cap < need) {
+            uint32_t cap = slot->cap * 2 > need ? slot->cap * 2 : need;
+            cap = (cap + 31) & ~31u;
+            if (cap > kStrMax + 1) cap = kStrMax + 1;
             char* buf = static_cast<char*>(alloc_.alloc(cap));
             if (!buf) return "";
             if (slot->buf) {
@@ -568,7 +609,7 @@ const char* PackReader::streamStr(uint32_t off) const {
             slot->buf = buf;
             slot->cap = cap;
         }
-        if (n == 0) break;
+        if (n == 0) break;  // the pool's end, or the cap
         if (!src_->read(off + len, slot->buf + len, n)) return "";
         const void* z = std::memchr(slot->buf + len, 0, n);
         if (z) {
@@ -577,6 +618,8 @@ const char* PackReader::streamStr(uint32_t off) const {
         }
         len += n;
     }
+    // Cut at the cap, not inside a character.
+    if (len == kStrMax) len = utf8Prefix(slot->buf, len);
     slot->buf[len] = 0;
     slot->off = off;
     slot->used = ++st.tick;
@@ -780,9 +823,17 @@ bool PackReader::strokeAt(uint32_t cardIdx, uint16_t i, Stroke* out) const {
         out->dataOff = rd32(e + 4);
     } else {
         // v2: masks are back to back, so stroke i starts after the sizes of
-        // strokes 0..i-1 (read in one go: entries are 8 bytes).
+        // strokes 0..i-1 (read in one go: entries are 8 bytes). Drawing goes
+        // over a card's strokes in order, so the walk starts at the stroke
+        // returned last time when that is for the same card and not after i:
+        // one read per stroke, not one per earlier stroke.
+        uint16_t k = 0;
+        if (strokeCursor_.entries == entries && strokeCursor_.idx <= i) {
+            k = strokeCursor_.idx;
+            mask = strokeCursor_.mask;
+        }
         uint8_t eb[8 * 32];
-        for (uint16_t k = 0; k <= i;) {
+        for (; k <= i;) {
             uint16_t z = static_cast<uint16_t>(i + 1 - k);
             if (z > 32) z = 32;
             if (!src_->read(entries + k * 8u, eb, z * 8u)) return false;
@@ -794,6 +845,7 @@ bool PackReader::strokeAt(uint32_t cardIdx, uint16_t i, Stroke* out) const {
                 }
             }
         }
+        strokeCursor_ = StrokeCursor{entries, i, mask};
         out->encoding = e[4];
         out->size = rd16(e + 6);
         out->dataOff = mask;

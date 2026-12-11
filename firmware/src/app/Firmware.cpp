@@ -13,6 +13,7 @@
 #include "app/Power.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "board/Board.h"
 #include "ota/Manifest.h"
@@ -245,7 +246,10 @@ void note(const char* title, const char* detail, uint16_t color) {
 void sessionDone() {
     netRadioOff();
     gStep = Step::Idle;
+    // The manifest read (or the join) may have blocked for a while: the note
+    // that follows gets the full idle time, not a screen already past kDimAfterMs.
     gNetActivityAt = millis();
+    gLastInputAt = gNetActivityAt;
     FwRow rows[2];
     gFwList.setCount(fwRows(rows));
     drawScreen();
@@ -325,10 +329,7 @@ void installOffer() {
         return;
     }
     // The boot slot is the new image now: save the progress and restart into it.
-    if (gDirty || gSrsLoaded) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    saveProgress(millis());
     netRadioOff();
     gStep = Step::Restarting;
     drawScreen();

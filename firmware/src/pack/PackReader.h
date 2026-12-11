@@ -57,6 +57,7 @@ constexpr uint8_t kWordKindOn = 0;           // a word for the card's asked on'y
 constexpr uint8_t kWordKindKun = 1;          // ... for its asked kun'yomi
 constexpr uint32_t kCardSize = 32;
 constexpr uint32_t kGlyphEntrySize = 16;
+constexpr uint16_t kMaxStrokeCount = 255;  // per card; the card's strokes field is one byte
 constexpr uint8_t kGlyphSetLarge = 0;
 constexpr uint8_t kGlyphSetSmall = 1;
 constexpr uint8_t kGlyphSetText = 2;
@@ -218,8 +219,9 @@ private:
     // offset of its first mask. False when the card has none.
     bool strokeBlock(uint32_t cardIdx, uint32_t* entriesOff, uint16_t* count, uint16_t* px,
                      uint32_t* firstMask = nullptr) const;
-    // Validates one card's stroke block at open() time.
-    PackError checkStrokeBlock(uint32_t blk, uint32_t total) const;
+    // Validates one card's stroke block at open() time; `count` receives its
+    // stroke count.
+    PackError checkStrokeBlock(uint32_t blk, uint32_t total, uint16_t* count) const;
 
     // In memory: allocates and reads the three tables. NoMemory leaves them
     // released for the caller to fall back.
@@ -254,6 +256,14 @@ private:
     // v3 example words, set by checkWords(): the word table and its stride.
     uint32_t wordsTable_ = 0;
     uint32_t wordEntrySize_ = 0;
+    // strokeAt()'s last stroke (v2): its block's entries offset (0 = none), the
+    // stroke index and the offset of its mask. Reset by close().
+    struct StrokeCursor {
+        uint32_t entries = 0;
+        uint16_t idx = 0;
+        uint32_t mask = 0;
+    };
+    mutable StrokeCursor strokeCursor_;
 };
 
 // What a deck list shows of a pack without opening it: the deck name, the

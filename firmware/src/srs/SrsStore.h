@@ -33,6 +33,7 @@ constexpr uint32_t kSrsMsPerDay = 86400000u;
 
 // Header defaults (docs/srs.md section 3).
 constexpr uint16_t kSrsDefaultSlowMs = 3000;
+constexpr uint16_t kSrsSlowMsOff = kSlowMsOff;  // 0xFFFF: Hard is off
 constexpr uint16_t kSrsDefaultNewPerDay = 10;
 constexpr uint16_t kSrsDefaultMaxIntervalDays = 365;
 
@@ -94,6 +95,10 @@ inline bool isFresh(const Record* r) { return !r || (r->dueDay == 0 && !isLearni
 // The most an intro card adds to the time on questions (docs/learning-mode.md
 // decision 8): a card left on screen is not 10 minutes of study.
 constexpr uint32_t kIntroMsCap = 30000;
+// The most one answered question adds to the time on questions (docs/srs.md
+// section 4.1): a question left on screen overnight (USB power, no deep sleep)
+// is not eight hours of study. Grading still uses the uncapped response time.
+constexpr uint32_t kAnswerMsCap = 60000;
 
 // Aggregate counters over the whole state table, for the statistics screen
 // (docs/roadmap.md "Statistics"). Pure and deterministic: no clock, no I/O.
@@ -151,26 +156,45 @@ enum class ManualDate : uint8_t {
 class StateIo {
 public:
     virtual ~StateIo() = default;
-    // Reads the whole file into `out`. False if there is no readable file.
+    // Reads the main file into `out`. False if there is no readable file.
     virtual bool load(std::vector<uint8_t>& out) = 0;
-    // Replaces the whole file. False on any write failure.
+    // Reads the backup (the last good main file). begin() tries it only when
+    // the main file is missing or fails its check. False: no backup.
+    virtual bool loadBackup(std::vector<uint8_t>& out) { return false; }
+    // begin() reports which file it took: `fromBackup` is true when the backup
+    // was loaded because the main file was missing or damaged. The next save()
+    // must then not move the main file over the backup (docs/srs.md section 4).
+    virtual void noteLoadedFromBackup(bool fromBackup) {}
+    // Replaces the main file. False on any write failure.
     virtual bool save(const std::vector<uint8_t>& data) = 0;
 };
 
 class MemoryIo : public StateIo {
 public:
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> bytes;   // the main file (empty: missing)
+    std::vector<uint8_t> backup;  // the backup file (empty: missing)
     bool failLoad = false;
     bool failSave = false;
+    bool fromBackup = false;  // what begin() last reported
 
     bool load(std::vector<uint8_t>& out) override {
         if (failLoad || bytes.empty()) return false;
         out = bytes;
         return true;
     }
+    bool loadBackup(std::vector<uint8_t>& out) override {
+        if (failLoad || backup.empty()) return false;
+        out = backup;
+        return true;
+    }
+    void noteLoadedFromBackup(bool b) override { fromBackup = b; }
+    // Models FsSrsFile::save(): a good main file rotates to the backup; after
+    // a backup load the damaged main file is dropped and the backup stays.
     bool save(const std::vector<uint8_t>& data) override {
         if (failSave) return false;
+        if (!fromBackup && !bytes.empty()) backup = bytes;
         bytes = data;
+        fromBackup = false;
         return true;
     }
 };
@@ -179,10 +203,14 @@ class SrsStore {
 public:
     static constexpr size_t kMaxRecords = kSrsMaxRecords;
 
-    // Loads from `io`. On failure (no file, bad magic/version/size/CRC) the
-    // store is reset to empty and false is returned; callers keep going.
-    // Call beginSession() after a successful or failed begin().
+    // Loads from `io`: the main file, else the backup when the main file is
+    // missing or fails its checks (magic, version, size, CRC, order). The first
+    // one that deserializes wins. On failure of both, the store is reset to
+    // empty and false is returned; callers keep going. Call beginSession()
+    // after a successful or failed begin().
     bool begin(StateIo& io);
+    // True when the last begin() took the backup (docs/srs.md section 4).
+    bool loadedFromBackup() const { return loadedFromBackup_; }
 
     // Boot rule: resets the per-session tick. The day index is advanced by the
     // caller instead of automatically: the device has no clock, so the app asks
@@ -282,6 +310,9 @@ public:
     // Adds an intro card's time on screen to the time on questions, capped at
     // kIntroMsCap (docs/learning-mode.md decision 8).
     void addIntroMs(uint32_t ms) { addReviewMs(ms < kIntroMsCap ? ms : kIntroMsCap); }
+    // Adds one answered question's response time to the time on questions,
+    // capped at kAnswerMsCap (docs/srs.md section 4.1).
+    void addAnswerMs(uint32_t ms) { addReviewMs(ms < kAnswerMsCap ? ms : kAnswerMsCap); }
 
     size_t count() const { return records_.size(); }
     const std::vector<Record>& records() const { return records_; }
@@ -385,6 +416,7 @@ private:
 
     bool tickStarted_ = false;
     uint32_t lastTickMs_ = 0;
+    bool loadedFromBackup_ = false;
 
     TzRule tz_;                          // not part of the file, kept by reset()
     mutable int32_t lenCacheDay_ = -1;   // epoch day dayLengthMs() last computed

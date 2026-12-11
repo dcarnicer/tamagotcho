@@ -193,6 +193,9 @@ namespace {
 void netError(const char* title, const char* detail) {
     netRadioOff();
     gNetStep = NetStep::Error;
+    // The join or catalog read that led here was blocking (up to 40 s): the
+    // error gets the full idle time to be read, not a screen past the dim.
+    gLastInputAt = millis();
     snprintf(gNetErrTitle, sizeof gNetErrTitle, "%s", title);
     snprintf(gNetErrDetail, sizeof gNetErrDetail, "%s", detail ? detail : "");
     QLOG("N error: %s | %s\n", title, gNetErrDetail);
@@ -291,6 +294,7 @@ void netLoadCatalog() {
     tgc::CatalogFetch c = tgc::fetchCatalog(url);
     firmwareAfterCatalog(c.fetch);
     gNetActivityAt = millis();
+    gLastInputAt = gNetActivityAt;  // the blocking read may have outlasted the dim timeout
     gSwallowInput = true;  // presses made while blocked must not act now
     char title[48], detail[96];
     if (catalogFailure(c, url, title, sizeof title, detail, sizeof detail)) {

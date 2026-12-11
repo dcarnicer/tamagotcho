@@ -18,6 +18,8 @@ extern tgc::ListView gDeckList;
 
 void listPacks(std::vector<String>& out);
 String sameDeckIn(const std::vector<String>& packs, const String& path);
+// The same deck (file name, either place, without regard to case).
+bool sameDeck(const String& a, const String& b);
 tgc::DeckSummary deckCounts();
 String packFileStem(const String& path);
 bool loadPack(const String& path);
@@ -26,7 +28,8 @@ bool portalPacksChanged();
 void deckReadTick(uint32_t now);
 
 void drawDecks();
-void openDecks(bool mountCard = true);
+// `note`: a line under the top of the list (errOpenPack when the deck did not open).
+void openDecks(bool mountCard = true, const char* note = nullptr);
 void decksLoop(int a, int b);
 
 }  // namespace app

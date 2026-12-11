@@ -121,7 +121,8 @@ are removed in three cases only, each an explicit request (docs/decisions.md,
 
 A deck's kanji are the code points of its card table, read without opening the
 pack (`readPackCodepoints()` in `pack/`). The pure part is `srs/DeckProgress`
-(`forgetOnDelete()`: the deck minus the other decks; `deckResetPreview()`: the
+(`forgetOnDelete()`: the deck minus the other decks, nothing when those cannot
+all be read; `deckResetPreview()`: the
 deck's kanji with a record and how many of them the others share) and
 `SrsStore::forget()` / `resetProgress()`, tested in `test_srs`. A forgotten
 kanji is new again: it has no record, the queue offers it under the new-card
@@ -152,8 +153,12 @@ deleting it again finishes the job -- but never records of a deck that is gone,
 which a later download of it would pick up again (exactly what deleting is meant
 to prevent). If that save fails (a full filesystem, and deleting a deck is how
 space is made), it is tried again once the pack is gone. A pack whose card table
-does not read forgets nothing, since its kanji are unknown. The two resets in the
-settings save at once as well. The previous file stays as `/state/srs.bak` until
+does not read forgets nothing, since its kanji are unknown. The same holds for
+the other decks: if any other deck file does not read, or the card's decks
+cannot be listed (the card is Removed or Unreadable, docs/microsd.md §3.5),
+nothing is forgotten, since a deck that cannot be read may still have those
+kanji. The file is deleted all the same, and the log says why. The two resets
+in the settings save at once as well. The previous file stays as `/state/srs.bak` until
 the next save; it is read only when `srs.bin` fails its checks.
 
 ## 3. Scheduling algorithm
@@ -349,7 +354,10 @@ whole header, new bytes included). All 16 bytes are in use now.
 - **Review time.** `addReviewMs(ms)` adds to `review_ms` and saturates at
   `0xFFFFFFFF`. The app calls it once per answer with the same response time
   that graded it (question shown → the confirming press-down, minus the
-  per-tap allowance), so it is a pure UI measure, not a clock.
+  per-tap allowance), so it is a pure UI measure, not a clock. One answer
+  contributes at most 60 s (`kAnswerMsCap`, `addAnswerMs()`): a question left
+  on screen overnight on USB power is not eight hours of study. Grading still
+  uses the uncapped response time, so it is still Hard.
 - **Again answers.** `again_total` (u32 at 44) counts every Again answer next
   to `answered_total`, and only while that one still counts, so it never
   exceeds it. The **accuracy** shown on the statistics screen, the settings
@@ -371,10 +379,15 @@ whole header, new bytes included). All 16 bytes are in use now.
 
 CRC-32 (poly `0xEDB88320`, init/final `0xFFFFFFFF`). On load: size ≥ 48, magic,
 `version == 1`, `header_size == 48`, `count` consistent with file size, CRC
-ok. Anything else → try `/state/srs.bak`; if that fails too, start from empty
-state and log. An unknown *newer* version is backed up to `.bak` and not
-overwritten until the user's first answer, so a downgrade cannot silently
-destroy a newer file.
+ok, codepoints strictly ascending (the same checks as `validateBytes()`). The
+first file that passes them is the state: `/state/srs.bin` if it exists and
+passes, else `/state/srs.bak`, which is tried for a missing, unreadable or
+damaged `srs.bin` alike (a flipped bit, a truncated file). If the backup fails
+too, the store starts empty and the app does not write it on idle or sleep
+(`gSrsLoaded` is false), so both damaged files stay until the first answer. A
+state taken from the backup counts as loaded and is logged. An unknown *newer* version is backed up to
+`.bak` and not overwritten until the user's first answer, so a downgrade cannot
+silently destroy a newer file.
 
 The scheduler knobs live in the header so a future settings screen (or a
 `pio run` patch) can change them without touching the record format.
@@ -385,12 +398,23 @@ Write path is **temp + rename**, the same strategy the design brief suggests:
 
 1. Serialise to a buffer (header + records + CRC).
 2. `LittleFS.open("/state/srs.tmp", "w")`, write, `flush()`, `close()`.
-3. `LittleFS.rename("/state/srs.bin", "/state/srs.bak")` (ignore failure).
-4. `LittleFS.rename("/state/srs.tmp", "/state/srs.bin")`.
+3. Move the main file out of the way, by the state's source:
+   - the state came from `srs.bin` (it passed its checks, or was the only
+     file): `LittleFS.rename("/state/srs.bin", "/state/srs.bak")` (ignore
+     failure), so the backup is the last good main file;
+   - the state came from `srs.bak` (`srs.bin` missing or damaged): the backup
+     is **not** touched; a damaged `srs.bin` is removed, a missing one needs
+     nothing. A damaged file is never renamed over the good backup.
+4. `LittleFS.rename("/state/srs.tmp", "/state/srs.bin")`. From now on the state
+   came from `srs.bin`, so the next save takes case 1.
 
-LittleFS rename commits atomically within a directory entry, so a power loss
-leaves either the old, the new, or (worst case, between steps 3 and 4) only the
-`.bak` — all of which load. Two renames per flush, both cheap metadata ops.
+Power-cut safety: a cut before step 3 changes nothing. A cut after step 3
+leaves `srs.bak` holding a good state (case 1: the previous main file; case 2:
+the backup that was already there), and the boot loads it, so the answers of
+that one flush are lost: the accepted trade-off of the flush policy below.
+`srs.tmp` is never read by the loader. After step 4, `srs.bin` is the new
+state and `srs.bak` the one before it. LittleFS rename commits atomically
+within a directory entry.
 
 ### Backup and restore from the portal
 
@@ -428,8 +452,14 @@ zone) are NVS, not this file, and deck files are not included.
   then reloads `gSrs` (`begin()` + `beginSession()`) and rebuilds the queue; a
   failed rename or reload puts the safety copy back and reloads the previous
   state, so any failure leaves the previous progress loaded. The safety copy
-  stays on the device after a successful restore (one file; the next restore
-  replaces it). A stale `.progress.tmp` is removed at boot like the other
+  stays on the device after a successful restore. Only the **first restore
+  since boot** replaces it: the state a later restore since boot displaces (the
+  restored progress, with the answers given since) goes to
+  `/state/srs.undo-restore.bin` instead, which is removed once the new state
+  has loaded and is put back if the rename or the reload fails. So after two
+  restores in a row the safety copy still holds the progress from before the
+  first one. The safety copy is not kept across a reboot: the next restore
+  after one replaces it. A stale `.progress.tmp` is removed at boot like the other
   download temps.
 - **Clock after a restore.** The file can come from another device and another
   day. The page posts the browser's clock on every load (`POST /time`, §5.1),
@@ -439,9 +469,12 @@ zone) are NVS, not this file, and deck files are not included.
 - **The microSD card's copy** (Cardputer ADV, docs/microsd.md D3). With a
   card mounted, the device also writes this file to the card as
   `/tamagotcho/progress.bin` (through `/tamagotcho/.progress.tmp`) whenever it
-  saves for a sleep and after a restore: the same bytes `GET /progress`
-  serves, so a computer can keep it and the page can restore it. The state
-  itself never leaves LittleFS.
+  saves for a sleep and after a restore (the card copy follows the live state,
+  as the sleep copy does; the displaced state stays on LittleFS): the same
+  bytes `GET /progress` serves, so a computer can keep it and the page can
+  restore it. Only when the file on disk is the store's own (it loaded, or a
+  save has succeeded): a damaged file is not copied over the card's last good
+  backup. The state itself never leaves LittleFS.
 - **Busy and safety.** The portal is open, so a restore is destructive by
   nature: the page asks for confirmation, the download is read-only, and a
   restore is refused with the existing Busy notice while a deck download or URL
@@ -470,6 +503,19 @@ multi-GB endurance budget that is thousands of sessions. Per-answer flushing
 would be ~50× that and add a visible pause; losing ≤ 8 answers (one or two
 questions) on a battery pull is the accepted trade-off. The `answered_total`
 counter is only advanced in the file, so the loss is also visible.
+
+**A failed flush.** The write can fail: a LittleFS nearly full of decks needs
+room for `srs.tmp` beside `srs.bin` and `srs.bak`. It is then not a success:
+the dirty count stays and the answers are tried again. Every flush point
+(`loop()`, a deck change, the menu, a setting, the clock, a sleep) writes
+through one helper, `app/SrsSave`, so none of them can clear the count on its
+own, and the loop's own flush backs off for the same 120 s window after a
+failure instead of writing on every turn (flash wear and CPU, not only the
+log). A sleep whose save failed still happens -- the battery or the power
+button asked for it -- so those answers go with the RAM; the serial log says
+`save failed` and there is no on-screen notice. A store that failed to load
+writes nothing at all -- not a setting, not a manual date -- until its first
+answer, so a damaged or newer-version file stays on disk as above.
 
 ## 5. Time handling without an RTC
 
@@ -545,6 +591,12 @@ use a **persisted, day-granular clock**:
   change; it never advances the day by itself. (An earlier "boot rule" advanced
   it on every boot that followed a session with answers; it inflated the
   schedule with every restart and was removed.)
+- **Rollover while awake.** The queue remembers the SRS day it was built on
+  (`Queue::dayChanged()`); the quiz and done screens check it every loop and
+  rebuild when it moved, so cards that became due at 04:00 are not left out
+  until the next menu action or reboot. A revealed answer or an open intro
+  card waits for its next item (the intro would be refused by a new queue),
+  and the next item then comes from the rebuilt queue.
 
 **Trade-off (explicit).** With deep sleep the day index follows wall time
 except across real power-offs, where it is only as good as the user's answer or
@@ -712,9 +764,14 @@ list. Rebuilt on boot and on every pack change.
    cap is per deck, as in Anki: another deck's new cards do not use it up, and
    a card two decks share counts in both. (The header's `new_introduced_*`
    counter is still kept but no longer drives the queue.) Reviews are not capped in a
-   day; the session as a whole has a soft `session_cap = 200`. With learning
-   mode on (8 below) each new card is an intro item, and the cap counts it with
-   the steps it will add (1 + 2), so the session's screens stay within it.
+   day; the session as a whole has a soft `session_cap = 200`. When the queue
+   runs out while more cards are due (the cap, or a day that moved since the
+   build), the app rebuilds it once -- with the study-more override in force
+   but granting no extra new cards -- and continues, so the cap only bounds one
+   rebuild's items and the session bar, never which cards are reachable. With
+   learning mode on (8 below) each new card is an intro item, and the cap
+   counts it with the steps it will add (1 + 2), so the session's screens stay
+   within it.
 4. **Interleaving the three question types.** State is per card, so the mode is
    chosen when the item is served, not scheduled. For each item pick, among the
    modes this card can be asked (`buildQuestion`'s existing fallbacks), the one

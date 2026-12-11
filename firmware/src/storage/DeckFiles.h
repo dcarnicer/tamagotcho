@@ -29,6 +29,10 @@ constexpr const char* kCardDecksDir = "/tamagotcho/decks";
 // hidden like every temp.
 constexpr const char* kCardProgressCopy = "/tamagotcho/progress.bin";
 constexpr const char* kCardProgressTmp = "/tamagotcho/.progress.tmp";
+// The longest deck file name a writer may store (with ".tgc"): the portal's
+// upload and URL-download cap (WifiPortal), roomier than a catalog name
+// (catalog/Catalog.h kCatalogMaxNameLen) so a hand-named file still fits.
+constexpr size_t kMaxDeckFileNameLen = 48;
 // The temps of the deck writers, each in the folder of its destination (a
 // rename never crosses filesystems). Hidden names: the deck listers skip them.
 constexpr const char* kFetchTmpName = ".fetch.tmp";
@@ -56,6 +60,23 @@ std::string fileNameOf(const std::string& path);
 // A deck file in a folder listing: "<name>.tgc", not hidden (a temp, or a
 // computer's "._n5-en.tgc" on the card).
 bool isDeckFileName(const std::string& name);
+// Two deck file names are the same deck when they are equal without regard to
+// ASCII case: the card's FAT is case-insensitive ("N5-en.tgc" is "n5-en.tgc"
+// there, and renaming over one replaces the other), and a catalog or a
+// computer's copy names one deck in either case. Names only, no folder.
+bool deckNameEquals(const std::string& a, const std::string& b);
+// The same deck by path or name: the file names of `a` and `b`
+// (fileNameOf()) are deckNameEquals(), whichever places they are in.
+bool sameDeckFile(const std::string& a, const std::string& b);
+
+// A deck file name the portal may store (POST /upload, the URL download, and
+// so the names its /delete takes): isDeckFileName() and at most
+// kMaxDeckFileNameLen characters from [A-Za-z0-9._-] with no ".." inside. The
+// stricter rule keeps a written name inside the decks folder and visible in the
+// deck list: a leading '.' would hide the file (the listers skip hidden names,
+// and removeTemps() only knows the writers' own temps), so a client could
+// otherwise fill the flash with decks nothing lists or deletes.
+bool deckFileNameIsSafe(const std::string& name);
 
 struct DeckFile {
     std::string path;  // its deck path
@@ -63,6 +84,15 @@ struct DeckFile {
     uint32_t bytes = 0;
     DeckPlace place = DeckPlace::Device;
 };
+
+// The old copy of a destination while a FAT replace is under way
+// (platform/Storage.h replaceFile()): "<folder>/.<name>.old", hidden like the
+// temps. A boot that finds one restores it when its destination is missing and
+// deletes it when the destination exists.
+std::string replacedPathOf(const std::string& path);
+// The destination's file name when `fileName` is an old copy's name
+// (".n5-en.tgc.old" gives "n5-en.tgc"); false for any other name.
+bool replacedNameOf(const std::string& fileName, std::string* original);
 
 // The deck list from the two folders' decks: one entry per file name, sorted
 // by it. With the same name in both places the device's copy is the one

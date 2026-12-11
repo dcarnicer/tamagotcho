@@ -12,6 +12,7 @@
 #include "app/Power.h"
 #include "app/Quiz.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "platform/HomeWifi.h"
 #include "srs/WallClock.h"
@@ -145,10 +146,7 @@ bool applyWallClock(int64_t utcMs, const tgc::TzRule& zone, bool leaveDateNow) {
     // moved the carry, which the idle save persists, so it does not write the
     // flash. As in goIdle(), a store that failed to load and has no answers is
     // not written over a damaged file; the next answer saves it.
-    if (r.kind != tgc::ClockSync::Same && (gDirty || gSrsLoaded)) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
+    if (r.kind != tgc::ClockSync::Same) saveProgress(millis());
     char date[16];
     formatDate(gSrs.today(), date, sizeof date);
     Serial.printf("clock: %s, day %u -> %u (%s), utc%+d min\n", clockSyncName(r.kind),
@@ -231,6 +229,9 @@ bool dateSyncPoll() {
     const bool got = joined && gHome.fetchUtcMs(&utcMs, kNtpTimeoutMs);
     if (joined) gSwallowInput = true;  // presses made while blocked must not act now
     gDateSync = DateSync::None;
+    // NTP (blocking, up to 2 x kNtpTimeoutMs) may have outlasted the dim
+    // timeout: the status line it produced gets the full idle time to be read.
+    gLastInputAt = millis();
     if (got && applyWallClock(utcMs, gTz, false)) {
         if (updateCheckDue()) {
             startUpdateCheckFromDate();

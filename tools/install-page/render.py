@@ -11,6 +11,7 @@ cannot fetch GitHub release assets: they send no CORS headers.
 from __future__ import annotations
 
 import argparse
+import html
 import os
 import re
 import sys
@@ -127,8 +128,12 @@ def main() -> int:
         print(f"error: cannot read {TEMPLATE}: {error}", file=sys.stderr)
         return 1
 
-    html = template.replace("{{TAG}}", tag).replace("{{VERSION}}", version)
-    refs = parse_references(html)
+    # The tag goes into text, attributes and links: escape it, so an odd value
+    # from a workflow input cannot close an attribute or inject markup.
+    html_text = template.replace("{{TAG}}", html.escape(tag)).replace(
+        "{{VERSION}}", html.escape(version)
+    )
+    refs = parse_references(html_text)
     if not refs.manifests:
         print("error: the rendered page has no esp-web-install-button", file=sys.stderr)
         return 1
@@ -143,10 +148,10 @@ def main() -> int:
 
         with tempfile.TemporaryDirectory(prefix="tamagotcho-install-") as temporary:
             rendered = Path(temporary) / "index.html"
-            rendered.write_text(html, encoding="utf-8")
+            rendered.write_text(html_text, encoding="utf-8")
             errors: list[str] = []
 
-            leftovers = sorted(set(TOKEN_RE.findall(html)))
+            leftovers = sorted(set(TOKEN_RE.findall(html_text)))
             if leftovers:
                 errors.append(f"unreplaced tokens: {', '.join(leftovers)}")
             if not assets.is_dir():
@@ -175,7 +180,7 @@ def main() -> int:
 
     out = resolve_out(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html, encoding="utf-8")
+    out.write_text(html_text, encoding="utf-8")
     print(f"wrote {out} for {tag} (version {version})")
 
     if args.assets:

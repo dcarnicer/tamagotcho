@@ -28,12 +28,23 @@
 // installed from the page, only on the device. The portal is meant to be
 // started for a moment and stopped again; the idle timeout stops it too.
 //
+// What it does do, since the page is open to the network: it only answers
+// requests addressed to one of its own addresses (the Host header: the access
+// point's 192.168.4.1, or the station IP and tamagotcho.local), so a page on
+// the internet cannot reach it through DNS rebinding, and a state-changing POST
+// must come from the portal's own page (its Origin, else its Referer), so a
+// page the user visits cannot post to /delete, /wifi or /progress behind their
+// back. Both checks are in portal/PortalGuard.h, native-tested. The page has
+// no password and no login: someone who opens its address on purpose still
+// gets everything above.
+//
 // The class is deliberately decoupled from main.cpp: the app hands over a small
 // Hooks struct and the portal never reaches into the app's globals.
 #include <Arduino.h>
 #include <FS.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_timer.h>
 
 #include <memory>
 #include <vector>
@@ -227,6 +238,11 @@ public:
     }
 
     static constexpr const char* kApUrl = "http://192.168.4.1/";
+    // The address the portal answers to in setup mode (the access point's) and
+    // the mDNS name it may answer to in home mode; both are checked against the
+    // Host header (requestPermitted()).
+    static constexpr const char* kApHost = "192.168.4.1";
+    static constexpr const char* kMdnsFqdn = "tamagotcho.local";
     static constexpr const char* kMdnsHost = "tamagotcho";
     static constexpr const char* kMdnsUrl = "http://tamagotcho.local/";
     // A pack larger than this is refused outright: the reader's limit, not the
@@ -256,7 +272,7 @@ private:
     };
     enum class UploadError : uint8_t {
         None, BadName, TooLarge, NoSpace, CannotCreate, WriteFailed, Invalid, CannotStore,
-        Aborted, Busy,
+        Aborted, Busy, NoFile,
     };
     enum class ProgressError : uint8_t {
         None, Busy, BadField, TooLarge, NoSpace, CannotCreate, WriteFailed, Invalid, CannotStore,
@@ -268,6 +284,18 @@ private:
 
     bool startServer(const Hooks& hooks);
     void registerRoutes();
+    // The request guard every route (and every 404) passes first: the Host
+    // header must name one of the portal's own addresses, and a POST must come
+    // from its own page (portal/PortalGuard.h). The middleware calls it and
+    // sends the 403; the upload callbacks call it again before they store
+    // anything, because the core parses a body before the middleware runs.
+    bool requestPermitted();
+    // The addresses this portal answers to, into `out` (at most `max`): the
+    // access point's in setup mode; the station IP and, with mDNS up,
+    // "tamagotcho.local" in home mode. Returns how many.
+    size_t allowedHosts(const char* out[], size_t max) const;
+    String forbiddenPage() const;
+    void sendForbidden();
     void handleRoot();
     void handleApiStats();
     void handleStatus();
@@ -328,6 +356,16 @@ private:
     bool validatePackFile(const String& path) const;
     void abortUpload(UploadError why);
     void abortProgress(ProgressError why);
+    // Answers the request in flight with `status` and `body` and closes its
+    // connection. From an upload callback the core would otherwise go on reading
+    // a body nobody stores (see bodyBudgetExpired()).
+    void refuseRequest(int status, const String& body);
+    // The wall-clock budget of one body: armed at its first file part, disarmed
+    // when it ends, and when it fires the socket is shut down so the core's
+    // blocked read gives up.
+    void armBodyBudget();
+    void disarmBodyBudget();
+    static void bodyBudgetExpired(void* arg);
     // printf into msg_ and mark the screen dirty.
     void setMsg(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
     void touch() { lastActivity_ = millis(); }
@@ -338,6 +376,7 @@ private:
     Hooks hooks_{};
     char ssid_[33] = {0};
     char url_[32] = {0};
+    char host_[16] = {0};  // the station IP in home mode (kApHost in setup mode)
     bool mdns_ = false;
     bool linkUp_ = true;
     uint32_t linkCheckAt_ = 0;
@@ -346,6 +385,17 @@ private:
     size_t uploaded_ = 0;  // packs received this session
     uint32_t lastActivity_ = 0;
     String langHint_;  // the page's ?lang= choice this session ("" = none)
+
+    // The body timer (POST /upload and POST /progress): one request at a time,
+    // so one timer and one socket. bodyFd_ is the connection the timer shuts
+    // down, under bodyLock_ (the callback runs in the esp_timer task; the portal
+    // lives as long as the firmware, so its handle is never freed under it).
+    // A mutex, not a spinlock: the callback holds it across shutdown(), so the
+    // server task cannot disarm and then close (and lwIP reuse) that descriptor
+    // while the callback is about to shut it down.
+    esp_timer_handle_t bodyTimer_ = nullptr;
+    SemaphoreHandle_t bodyLock_ = nullptr;
+    int bodyFd_ = -1;
 
     Notice notice_ = Notice::None;
     String noticeArg_;
@@ -357,20 +407,27 @@ private:
     File uploadFile_;
     String uploadName_;
     DeckPlace uploadPlace_ = DeckPlace::Device;
-    UploadError uploadError_ = UploadError::None;
     bool uploadOk_ = false;
+    // A file part arrived in this request (as progressSawFile_ below): a POST
+    // without one must not report the previous request's result.
+    bool uploadSawFile_ = false;
+    // The file part is being read: what abortUpload() answers and closes. False
+    // once it was stored, or after a first abort, so a second one is a no-op.
+    bool uploadActive_ = false;
     size_t uploadWritten_ = 0;
     size_t uploadFree_ = 0;
+    uint32_t uploadStartedAt_ = 0;
 
     // Progress restore state (POST /progress), valid between UPLOAD_FILE_START
     // and UPLOAD_FILE_END. The body goes to kProgressTmp and is validated with
     // SrsStore::validateBytes() before the app sees it.
     File progressFile_;
-    ProgressError progressError_ = ProgressError::None;
     bool progressOk_ = false;
     bool progressSawFile_ = false;
+    bool progressActive_ = false;
     size_t progressWritten_ = 0;
     size_t progressFree_ = 0;
+    uint32_t progressStartedAt_ = 0;
 
     // Fetch state. A /fetch request is staged here and runs from poll() so the
     // on-device screen can paint "downloading..." before the loop blocks.

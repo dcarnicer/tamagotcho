@@ -164,8 +164,9 @@ upload.
 **Restore** in the same section reads a file downloaded from Tamagotcho and
 replaces the progress of **all decks**; it asks first. The file is checked
 before anything changes, and the result appears under Advanced. The device
-keeps the progress it replaced as `/state/srs.before-restore.bin` (only the
-latest one). After the restore the page reloads and sends the browser's clock
+keeps the progress it replaced as `/state/srs.before-restore.bin`: the
+progress from before the first restore since the device started, so a second
+restore does not replace it (the next restore after a restart does). After the restore the page reloads and sends the browser's clock
 again, so the restored day index is aligned with today's date and time zone.
 Restoring is refused while a deck download is running.
 
@@ -186,6 +187,12 @@ Restoring is refused while a deck download is running.
   URL **while the Wi-Fi screen is open** on the device (the page never installs
   firmware: that takes a hold on the device). Open it when you need it and leave it
   afterwards (it also stops by itself after 5 min without use).
+  The page does refuse requests that do not belong to it: it only answers to
+  the address it shows (its IP, or `tamagotcho.local` in home mode), which is
+  what keeps a page on the internet out of it (DNS rebinding), and a form post
+  must come from the page itself (`Origin`/`Referer`), so a site you visit
+  while the portal is open cannot delete a deck, change the Wi-Fi or restore
+  progress behind your back.
 - The home Wi-Fi password is stored on the device (NVS, **not encrypted**) and
   is never shown again, logged or sent back to a page.
 - Every catalog download is checked against the catalog's **size and SHA-256**
@@ -195,7 +202,10 @@ Restoring is refused while a deck download is running.
   Services, Amazon); see `docs/decisions.md`. A download is refused on battery
   below 6 %, and an update needs room for the old and the new copy at once.
 - An uploaded file streams straight to the filesystem (a multi-MB pack never has
-  to fit in RAM) and is kept only if it is a valid pack, with room to spare.
+  to fit in RAM) and is kept only if it is a valid pack, with room to spare. An
+  upload that stops moving, or takes more than two minutes, is refused and its
+  connection closed, so a phone that stalls mid-upload cannot keep the device
+  from its buttons (or from a deck download running at the same time).
   The URL download is **plain `http://` only** (e.g. a server on your computer).
 - The page is in English or Spanish (the device's language for those two;
   English for French and Portuguese until the page is translated); a device
@@ -578,6 +588,16 @@ those artifacts and `boot_app0.bin`. An image larger than its app slot fails
 the release before anything is published. Firmware releases carry **no
 packs**; their notes link to the decks release below.
 
+A manual dispatch is a **dry run** unless the **publish** input is on: it
+builds the same images, writes the firmware manifest and runs the app slot
+check, but publishes nothing; the images and the manifest stay as the run's
+workflow artifacts. Turn `publish` on to rebuild a release
+in place, without moving its tag. Either way the images are built from
+`refs/tags/<tag>` when the tag exists, so a rebuild carries the tag's own
+commit and version; a tag that does not exist yet is created at the run's
+commit. Runs for the same tag are serialised, so a manual run cannot race a
+tag push.
+
 **Version.** Every firmware build carries a version string, shown under
 **Settings › Device › About**, in the portal page's footer, as `"version"` in
 `/api/stats` and `/api/status`, and as the first boot log line
@@ -592,13 +612,18 @@ build by hand: `TGC_VERSION=v0.1.0-rc1 pio run -e sticks3`.
 
 1. Write `docs/releases/vX.Y.Z.md`, the "What's new" the workflow puts in the
    notes.
-2. Merge into `main`, push, then tag `vX.Y.Z` and push the tag; `release.yml`
+2. **Dry-run the build**: Actions › **Release** › *Run workflow* with the new
+   tag and **publish** off. It builds and checks the images from the tag's
+   commit (or, for a tag that does not exist yet, the branch's) and keeps them
+   as a workflow artifact; nothing is published, so no device is offered the
+   test build.
+3. Merge into `main`, push, then tag `vX.Y.Z` and push the tag; `release.yml`
    builds and publishes the images.
-3. **Test the merged image on hardware**: write the release's
+4. **Test the merged image on hardware**: write the release's
    `tamagotcho-latest.bin` at `0x0` on a StickS3 and/or a Cardputer ADV and
    confirm it boots. M5Stack rejects an image that does not (v0.7.0 was
    rejected for this on 2026-11-06).
-4. **Publish it on M5Burner**: add version `vX.Y.Z` to the Tamagotcho entry
+5. **Publish it on M5Burner**: add version `vX.Y.Z` to the Tamagotcho entry
    with the release's `tamagotcho-latest.bin` (StickS3 and Cardputer ADV), as
    [docs/m5burner.md](m5burner.md) describes. M5Burner does not follow GitHub:
    without this step it keeps offering the previous version.

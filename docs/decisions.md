@@ -4235,3 +4235,141 @@ across it). Still to check by hand: the StickS3's PM1 click, backlight and
 panel, and real Cardputer keypresses; the T-Display-S3 was not connected,
 so its Arduino 4 image is released untested on a board (it has the same
 rollback protection).
+
+## 2026-12-11 – Adversarial review: the first fixes
+
+An adversarial review of the whole repository (firmware, pack builder,
+workflows) listed 54 findings. These fixes come from it, one branch each,
+merged on `integration/review-2026-12-11`; the ones waiting for a product
+decision are listed at the end.
+
+- **Progress never loads empty while a good copy exists.**
+  `SrsStore::begin()` loads `srs.bak` when `srs.bin` is missing *or fails
+  its checks* (CRC, size, order), not only when it cannot be read. A save
+  after a backup load removes the damaged `srs.bin` instead of renaming it
+  over the good backup, and the boot writes the loaded state back at once,
+  so `GET /progress` and the card's copy serve a good file (docs/srs.md §4).
+- **Saves are refused, never faked.** Every flush point goes through
+  `app/SrsSave`'s `saveProgress()`: a failed write keeps the answers
+  pending and the loop retries after 120 s. A flush point writes only when
+  an answer is pending or the file on disk is the store's own (it loaded,
+  or a save succeeded since), so a setting changed on a damaged or
+  newer-version file stays in memory. The microSD card's
+  `/tamagotcho/progress.bin` follows the same trust rule. A persistent
+  failure is only logged (an on-screen notice would need four new strings).
+- **Deleting a deck forgets nothing when another deck cannot be read** (or
+  the card is Removed or Unreadable): the file is still deleted. **A second
+  restore in one boot keeps the first safety copy**
+  (`srs.before-restore.bin`); what it displaces waits in
+  `srs.undo-restore.bin` until the new state has loaded.
+- **The session.** When the 200-item queue runs out with cards still due,
+  the queue is rebuilt once (no extra new cards); Done shows only if it is
+  empty too. "Hard after: Off" (`slow_ms` 0xFFFF, `kSlowMsOff`) really
+  turns Hard off. One answer adds at most 60 s to the time on questions. A
+  card that cannot be asked in any mode gets no intro. The queue remembers
+  its build day and is rebuilt when the day rolls over while the device is
+  awake.
+- **Device.** The idle timer restarts when a blocking network step ends and
+  when the boot hands over its first screen. `powerTick()` takes the loop
+  turn's start time, which such a step leaves behind its own timestamp:
+  a timestamp later than "now" counts as no idle time. (Without that, on
+  the StickS3 the Get decks list went dark and dropped the radio right after
+  every catalog read: `now - gLastInputAt` wrapped.) The erase-filesystem prompt
+  needs the button seen up before a hold counts. An NVS brightness outside
+  the picker's levels falls back to the default. The critical-battery wake
+  keeps the UI language (a `UiLang` index in RTC memory). The Cardputer's
+  key queue always delivers its all-keys-up marker on overflow. The intro
+  guard uses signed time differences.
+- **Deck names compare without regard to ASCII case** everywhere
+  (`storage::deckNameEquals()`): FAT ignores case, so `N5-en.tgc` and
+  `n5-en.tgc` are one file on the card; a catalog listing both keeps the
+  first. A deck that fails to open while none is open returns to the deck
+  list with "Cannot open the deck" instead of a stale quiz.
+- **Firmware versions have no leading zeros** (`v0.08.0` refuses the
+  manifest), and the rolled-back version is compared as a version, so no
+  spelling of it is offered again.
+- **Packs: limits for hostile input** (docs/pack-format.md, spec first,
+  builder fails loudly on each): glyphs at most twice their set's px; a
+  glyph with pixels has `data_off >= glyph_data_off` in both encodings;
+  `stroke_count <= 255`; stroke blocks in card order and not overlapping
+  (each is read once at open); pool strings at most 1024 bytes (a streamed
+  reader cuts longer ones on a UTF-8 boundary); overlong UTF-8 decodes to
+  U+FFFD. All 24 `decks-v3` packs open under the new rules. With PSRAM the
+  glyph table keeps every glyph up to 2 MB (a whole Jōyō deck is 1.5 MB),
+  then empties and fills again; the 96-slot LRU stays for boards without
+  PSRAM, whose quiz screen it already fits.
+- **Pack builder.** Example-word `skip` rows apply to every deck language,
+  English included. `build_time` comes from `SOURCE_DATE_EPOCH`; `decks.yml`
+  sets it to the last commit touching `tools/pack-builder`, so a rerun after
+  unrelated commits gives byte-identical decks and devices are not offered
+  every deck as an update (the first run after this change still changes
+  them all). A `jlpt_new` outside 1..5 fails the build. `--option-px 0`
+  builds a pack without set 3. `--meaning-order --lang en` no longer fails
+  on a kanji without an English meaning.
+- **Release workflow.** A manual run is a dry run unless its `publish`
+  input is on; the manifest and app slot check run either way (their own
+  job). An existing tag is built from `refs/tags/<tag>`, a new one is
+  created at the run's commit (`--target`), and runs are serialised per
+  tag. The install-page workflow accepts only `vX.Y.Z`, passes it to shell
+  steps through `env:`, and `render.py` HTML-escapes it.
+- **NetFetch reads the response head itself.** HTTPClient restarted its
+  timeout on every header line, read lines without a bound and followed
+  redirects inside `GET()`, so no deadline could reach them. Now connect,
+  redirects and head share one 30 s budget, the head is capped at 16 KB and
+  the lines the client reads (status, Content-Length, Location,
+  Transfer-Encoding) at 4 KB each; any other header is skipped whatever its
+  length. (The first version capped every line at 1 KB and the head at 8 KB:
+  on the StickS3 every GitHub request failed, since GitHub's redirect carries
+  a 4,204-byte Content-Security-Policy line and a 920-byte signed Location,
+  5,738 bytes in all; a native test keeps that shape.) At most five
+  same-scheme redirects are followed
+  (relative `Location` paths are refused; GitHub's are absolute), chunked
+  bodies are refused (`BadResponse`), and the caller's cancel is polled
+  during the head too. The pure parts (URL, redirects, head, request text)
+  are `src/net/HttpHead`, with native tests. An unsized catalog or manifest
+  counts as complete only when it ends with LF: on this client a clean close
+  cannot be told from a dropped link. A text body is only grown after the
+  largest free block allows it (`NoMemory`, not an abort). The boot-time
+  update check records its day before reading, so a hang cannot repeat on
+  every boot.
+- **One replace operation, `storage::replaceFile()`**, for downloads, the
+  card's progress copy and deck moves. LittleFS renames over the
+  destination; on the card (FAT) the destination first moves to a hidden
+  `.<name>.old`, which the next mount restores (destination missing) or
+  deletes. `copyFile()` and downloads check the written size after close,
+  so a flush that failed on a full card is not taken for a copy. The portal's
+  upload uses it too.
+- **The portal answers only its own names, and only its own page may
+  post.** A request whose Host is not `192.168.4.1` (setup) or the station
+  IP or `tamagotcho.local` (home) gets 403, so DNS rebinding cannot read
+  `/progress` or `/api/stats`. A POST's `Origin` (else its `Referer`) must
+  be the page's own; `null` is refused; a request with neither (curl) is
+  allowed. No token: the page has no login to bind one to. The rules are
+  `portal/PortalGuard`, with native tests; the guard runs as WebServer
+  middleware and again inside the upload callbacks, because the core parses
+  a body before the middleware runs.
+- **A refused upload ends its connection, and a body has a wall-clock
+  budget**: 120 s, and at least 8 KB/s after a 10 s grace (a 5 MB pack needs
+  about 40 KB/s). An `esp_timer` shuts the socket down when it runs out,
+  since a trickled body never reaches a callback; it holds a mutex across
+  `shutdown()` and is disarmed after every `handleClient()`, so it can never
+  touch a descriptor lwIP has reused. Trickled bodies on the other POST
+  routes are still bounded only per read (the core parses them before any
+  hook).
+- **One safe deck file name for every writer**
+  (`storage::deckFileNameIsSafe()`, no leading dot): an upload named
+  `.a.tgc` used to be stored, reported, and listed or deleted nowhere. The
+  URL download's URL is parsed in pure code (`parsePortalUrl`: no byte at
+  or below 0x20, no userinfo, plain `http://`), so a decoded CR/LF cannot
+  reach the request line. `POST /upload` with no file part answers "no file
+  was sent" instead of the previous upload's result.
+- **Home Wi-Fi credentials are checked as a pair before either key is
+  written** (SSID 1..32 bytes, no control byte or NUL), and a failed
+  password write restores the saved SSID: NVS stores a string up to its
+  first NUL, so `ssid=Evil%00x` used to save "Evil" with the old password.
+
+Waiting for a decision (not changed): how far a clock sync may move the SRS
+day; a password on the setup AP; the `/fwurl` manifest override; pinning
+actions and data sources by hash; certificate validity dates; sleep time
+across a reset during deep sleep (the RTC counter survives a USB-JTAG
+reset).

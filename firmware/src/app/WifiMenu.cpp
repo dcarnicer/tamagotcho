@@ -251,6 +251,7 @@ void netTestCheck() {
     netRadioOff();
     gSwallowInput = true;  // presses made while blocked must not act now
     gNetActivityAt = millis();
+    gLastInputAt = gNetActivityAt;  // the blocking test may have outlasted the dim timeout
     gTestStep = NetTestStep::Done;
 }
 

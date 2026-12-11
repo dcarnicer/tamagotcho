@@ -14,12 +14,14 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/Wifi.h"
 #include "app/WifiMenu.h"
 #include "board/Board.h"
 #include "platform/Storage.h"
 #include "power/BatteryGuard.h"
+#include "ui/UiLang.h"
 
 // RTC slow memory survives deep sleep but not a power cut: when the chip went to
 // sleep, by the RTC timer, so the next boot can add the slept time to the SRS
@@ -28,10 +30,11 @@ RTC_DATA_ATTR uint64_t gSleptAtUs = 0;
 RTC_DATA_ATTR uint32_t gSleepMagic = 0;
 constexpr uint32_t kSleepMagic = 0x51EE9A7Eu;
 // Set when the last sleep was forced by a critical battery, so the wake can
-// check the cell before anything else; plus the UI language of the moment, for
-// the "battery low" notice shown before a pack (and its language) is loaded.
+// check the cell before anything else; plus the UI language of the moment (a
+// ui/UiLang.h index), for the "battery low" notice shown before a pack (and
+// its language) is loaded.
 RTC_DATA_ATTR bool gSleptCritical = false;
-RTC_DATA_ATTR bool gSleepUiEs = false;
+RTC_DATA_ATTR uint8_t gSleepUiLang = 0;  // tgc::UiLang, English
 // The boot-time date question (after a power cut) was still open when the chip
 // went to sleep: the wake asks it again instead of silently dropping it.
 RTC_DATA_ATTR bool gDatePending = false;
@@ -122,13 +125,12 @@ void armSleep() {
 // not written, so a damaged file (and its .bak) stays on disk. With a microSD
 // card mounted, the card gets a copy of the state file then
 // (/tamagotcho/progress.bin, docs/microsd.md D3): a recent backup a computer
-// can read and the portal can restore.
+// can read and the portal can restore -- but only of a file the store loaded
+// or wrote, never of a damaged one it left alone, which would replace the
+// card's last good backup.
 void saveAndRadiosOff() {
-    if (gDirty || gSrsLoaded) {
-        gSrs.save(gSrsIo);
-        gDirty = 0;
-    }
-    tgc::storage::writeProgressCopy();
+    saveProgress(millis());
+    if (srsFileIsGood()) tgc::storage::writeProgressCopy();
     if (gPortal.active()) {
         gPortal.end();
         setCpuFrequencyMhz(kCpuMhz);
@@ -214,7 +216,7 @@ void sleepNow(bool critical) {
         showNotice(ui().sleepTitle, keysOr(ui().sleepHint, ui().sleepHintKeys), kWhite);
     delay(critical ? kBatteryNoticeMs : kSleepNoticeMs);
     gSleptCritical = critical;
-    gSleepUiEs = gUi == &kUiEs;
+    gSleepUiLang = static_cast<uint8_t>(tgc::uiLangOf(uiLangCode()));
 #if defined(TGC_BATT_TEST)
     if (critical) battLog("critical sleep");
 #endif
@@ -237,9 +239,16 @@ void powerTick(uint32_t now) {
         }
         return;
     }
-    uint32_t idle = now - gLastInputAt;
+    // `now` is the loop turn's start; a blocking step in this turn's handler
+    // (a catalog read, a join) may have set a timestamp after it, which counts
+    // as no idle time, not as a 49-day wrap of now - since.
+    const auto since = [now](uint32_t at) -> uint32_t {
+        const int32_t d = static_cast<int32_t>(now - at);
+        return d > 0 ? static_cast<uint32_t>(d) : 0u;
+    };
+    uint32_t idle = since(gLastInputAt);
     if (gPortal.active()) {
-        const uint32_t http = now - gPortal.lastActivityMs();
+        const uint32_t http = since(gPortal.lastActivityMs());
         if (http < idle) idle = http;
     }
     // A download, catalog read or join counts as activity, and so does the end
@@ -248,7 +257,7 @@ void powerTick(uint32_t now) {
     // (HomeWifi::kConnectTimeoutMs), longer than the dim.
     if (gHome.active() || gDateSync != DateSync::None) {
         if (gHome.state() == tgc::HomeWifi::State::Connecting) gNetActivityAt = now;
-        const uint32_t net = now - gNetActivityAt;
+        const uint32_t net = since(gNetActivityAt);
         if (net < idle) idle = net;
     }
     if (!gDimmed && idle >= kDimAfterMs) {

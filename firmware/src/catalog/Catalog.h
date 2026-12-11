@@ -16,7 +16,8 @@
 // Every other `#` line and every blank line is skipped. A record that does not
 // validate (wrong field count, bad title, number or digest, unsafe name,
 // unusable URL, duplicate name) is skipped and counted, so one bad line does not
-// hide the rest of the catalog.
+// hide the rest of the catalog. A name repeated in another letter case is a
+// duplicate too (the card's FAT is case-insensitive): the first row is kept.
 #include <cstddef>
 #include <cstdint>
 #include <string>

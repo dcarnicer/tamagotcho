@@ -12,6 +12,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/WifiMenu.h"
 #include "board/Board.h"
@@ -41,7 +42,7 @@ int gChoiceSaved = -1;  // row of the saved value, -1 when none (Forget Wi-Fi)
 
 // The Hard threshold as the Study row and its picker show it: "3 s", "off".
 void hardAfterText(uint16_t ms, char* out, size_t n) {
-    if (ms == 0xFFFF)
+    if (ms == tgc::kSrsSlowMsOff)
         snprintf(out, n, "%s", ui().hardAfterOff);
     else
         st::formatSeconds(ms, ui().decimalPoint, out, n);
@@ -251,10 +252,8 @@ void openChoice(Choice which) {
     }
     gChoiceCount = 4;
     if (which == Choice::Brightness) {
-        gChoiceValues[0] = 32;
-        gChoiceValues[1] = 64;
-        gChoiceValues[2] = 128;
-        gChoiceValues[3] = 255;
+        for (int i = 0; i < gChoiceCount; ++i)
+            gChoiceValues[i] = tgc::settings::kBrightnessLevels[i];
         for (int i = 0; i < gChoiceCount; ++i)
             if (gChoiceValues[i] == gBrightness) saved = i;
     } else if (which == Choice::NewPerDay) {
@@ -268,7 +267,7 @@ void openChoice(Choice which) {
         gChoiceValues[0] = 1500;
         gChoiceValues[1] = 3000;
         gChoiceValues[2] = 5000;
-        gChoiceValues[3] = 0xFFFF;  // disables Hard
+        gChoiceValues[3] = tgc::kSrsSlowMsOff;  // disables Hard
         for (int i = 0; i < gChoiceCount; ++i)
             if (gChoiceValues[i] == gSrs.slowMs()) saved = i;
     }
@@ -358,16 +357,16 @@ void applyChoice() {
         return;
     }
     const uint16_t v = gChoiceValues[sel];
+    // A store that failed to load is not written over: the knob stays in
+    // memory and the first answer persists it (docs/srs.md section 4).
     if (gChoice == Choice::NewPerDay) {
         gSrs.setNewPerDay(v);
-        gSrs.save(gSrsIo);
-        gDirty = 0;
+        saveProgress(millis());
         gQueue.rebuild(*gPack, gSrs, gRng);  // the daily new-card cap changed
         refreshAfterRebuild(gBeforeMenu, true);
     } else {
         gSrs.setSlowMs(v);
-        gSrs.save(gSrsIo);
-        gDirty = 0;
+        saveProgress(millis());
     }
     gScreen = Screen::Menu;
     drawScreen();

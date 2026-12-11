@@ -24,6 +24,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "app/Wifi.h"
 #include "board/Board.h"
@@ -125,17 +126,25 @@ bool mountFilesystem() {
               &hints);
     // A new image that cannot mount it goes back to the previous one first.
     firmwareFailedBoot();
-    bool released = !tgc::board::isHeld(tgc::board::Button::Select);
+    // Poll before deciding: the T-Display-S3's begin() never does, so the
+    // press that woke or reset the chip is only seen here as a new press (and
+    // its hold 600 ms later would erase everything). Stay unreleased until a
+    // poll sees the button up, and ignore the first poll's hold edge too: on
+    // M5 boards begin() has already polled, so a long boot press may have
+    // fired it before this screen.
+    bool released = false;
+    bool firstPoll = true;
     const uint32_t start = millis();
     for (;;) {
         tgc::board::update();
         if (!tgc::board::isHeld(tgc::board::Button::Select)) released = true;
-        if (released && tgc::board::wasHeld(tgc::board::Button::Select)) {
+        if (released && !firstPoll && tgc::board::wasHeld(tgc::board::Button::Select)) {
             Serial.println("fs: erased on request");
             showNotice(ui().fsPreparing, ui().fsPreparingHint, kWhite);
             LittleFS.format();
             ESP.restart();
         }
+        firstPoll = false;
         if (millis() - start >= kSleepAfterMs && !tgc::board::externalPower())
             tgc::board::deepSleep();
         if (tgc::board::powerButtonClicked()) tgc::board::deepSleep();
@@ -227,7 +236,8 @@ void boot() {
     // Absent (never chosen) is not Auto: it may ask for the language below.
     const bool uiPrefStored = gPrefs.isKey("ui");
     gUiLangPref = gPrefs.getInt("ui", tgc::kUiLangAuto);
-    gBrightness = gPrefs.getUChar("bri", gBrightness);
+    gBrightness = tgc::settings::brightnessOrDefault(gPrefs.getUChar("bri", gBrightness),
+                                                     kBrightnessDefault);
 #if defined(TGC_BATT_TEST)
     gBrightness = 255;  // full backlight: drain the cell in a reasonable time
 #endif
@@ -264,7 +274,10 @@ void boot() {
         gBattWakeUsb = external;
 #endif
         if (!tgc::BatteryGuard::canResume(pct, external)) {
-            gUi = gSleepUiEs ? &kUiEs : &kUiEn;
+            // The language the device was left in. setUiForLang(nullptr) above
+            // is only a guess on this path: a deck in Auto mode is not open yet,
+            // so it would say English to a French or Portuguese reader.
+            setUiForLang(tgc::uiLangCodeOf(static_cast<tgc::UiLang>(gSleepUiLang)));
             showNotice(ui().batteryTitle, keysOr(ui().batteryHint, ui().batteryHintKeys),
                        tgc::theme::kWarn);
             delay(kBatteryNoticeMs);
@@ -309,10 +322,14 @@ void boot() {
     // deck there is no date question to come before it.
     if (gPacks.empty()) {
         gSrsLoaded = gSrs.begin(gSrsIo);
+        if (gSrs.loadedFromBackup()) saveProgress(millis());  // a good srs.bin again
         gBootDay = gSrs.today();
         gSrs.beginSession();
         applySleepTime();
         firmwareRollbackNotice();
+        // The boot (a card move, the rollback notice) may have outlasted the
+        // dim timeout: the first screen gets the full idle time.
+        gLastInputAt = millis();
         if (tgc::firstBootLangPicker(uiPrefStored, !gPacks.empty())) {
             Serial.println("ui: first boot, asking for the language");
             openFirstLang();
@@ -347,6 +364,9 @@ void boot() {
 
     const bool srsLoaded = gSrs.begin(gSrsIo);
     gSrsLoaded = srsLoaded;
+    // State from srs.bak (srs.bin missing or damaged): write it back at once,
+    // so the portal's GET /progress and the card's copy serve a good file.
+    if (gSrs.loadedFromBackup()) saveProgress(millis());
     gBootDay = gSrs.today();  // the persisted day, before any slept time is added
     gSrs.beginSession();
     applySleepTime();
@@ -371,6 +391,7 @@ void boot() {
         // because advancing the day can make reviews due. A real time applied
         // earlier in this boot (applyWallClock) already answered it. Meanwhile
         // the home Wi-Fi, if saved, may answer it with the network time.
+        gLastInputAt = millis();
         dateSyncBegin();
         openDate(Screen::Quiz);
         return;
@@ -378,12 +399,14 @@ void boot() {
     // Once a day (or a week on battery): check the catalog for newer builds of
     // the installed decks before the first question (docs/deck-updates.md).
     if (updateCheckDue()) {
+        gLastInputAt = millis();
         openUpdateCheck();
         return;
     }
     // A newer firmware a previous session found; the update check above shows
     // it when it finds one.
     firmwareUpdateNotice();
+    gLastInputAt = millis();
     showNextItem();
 }
 

@@ -135,11 +135,21 @@ void updateCheckCancel() {
 // connection (docs/ota.md §3.3), count the updates, radio off. The result
 // stays on screen for kUpdateResultMs, or until a press.
 void updateCheckRead() {
+    // The day is recorded before the read, not after it: a read that hangs or
+    // is cut off by a power-off must not bring the same check back at every boot.
+    const uint32_t today = currentEpochDay();
+    if (today) {
+        gUpdateDay = today;
+        saveUpdateState();
+    }
     const String url = tgc::HomeWifi::catalogUrl();
     tgc::CatalogFetch c = tgc::fetchCatalog(url);
     firmwareAfterCatalog(c.fetch);
     netRadioOff();
     gSwallowInput = true;
+    // The blocking read may have outlasted the dim timeout: the result screen
+    // gets the full idle time to be read.
+    gLastInputAt = millis();
     char title[48], detail[96];
     if (catalogFailure(c, url, title, sizeof title, detail, sizeof detail)) {
         snprintf(gUpdateErr, sizeof gUpdateErr, "%s", title);

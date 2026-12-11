@@ -72,9 +72,12 @@ is pulled, full, slow or corrupt. The device also writes
 **`/tamagotcho/progress.bin`** on the card (the portal's backup format,
 docs/srs.md "Backup and restore from the portal") when it goes to sleep and
 after a restore, so the card always carries a recent backup that a computer
-can read and the portal can restore. The alternative, progress on the card,
-would make it follow the card between devices, but a lost card would lose it
-and every write would wait on the card.
+can read and the portal can restore -- of a progress file the store loaded or
+wrote, never of a damaged one it left alone (docs/srs.md section 4). After a
+restore the copy is written again, so it matches the restored state; what a
+restore displaces is kept on LittleFS only (docs/srs.md §4), never on the card.
+The alternative, progress on the card, would make it follow the card between
+devices, but a lost card would lose it and every write would wait on the card.
 
 ## 3. Design
 
@@ -107,8 +110,15 @@ change.
 The download and upload paths keep their rules (a temp next to the
 destination, checked, then renamed over it; the loaded deck closed first;
 docs/decisions.md 2026-10-24 "The portal can replace and delete the loaded
-deck"). FAT renames do not overwrite, so the old file is removed first, as on
-LittleFS. The free-space check reads the card's free space; the per-pack cap
+deck"). Every replace of a file goes through one helper, `storage::replaceFile()`:
+LittleFS renames over the destination in one step (`lfs_rename` replaces it in
+one metadata commit). FAT renames do not overwrite, so there the destination
+moves to its old-copy name `.<name>.old` first, the temp is renamed into its
+place, and the old copy is deleted. A power cut in between leaves the old copy
+under its hidden name; the next card mount puts it back when the destination
+is missing (the new file never arrived) and deletes it when the destination
+exists. A failed rename puts the old copy back at once. The free-space check
+reads the card's free space; the per-pack cap
 (`kCatalogMaxPackBytes`, 5 MiB) stays, since it is about the reader, not the
 storage.
 
@@ -138,9 +148,10 @@ it later), each `/packs/<name>.tgc` on LittleFS moves to
    are not tried either: the card is full).
 2. Check the copy: the same size and SHA-256 as the source (`PackHash`), and
    the pack probe (`validatePackFile`).
-3. Rename the temp over the card's `<name>.tgc` (removing a card copy of the
-   same name first: the device's own copy is the one it used last, e.g. an
-   update fetched while the card was out), then remove the LittleFS file.
+3. Replace the card's `<name>.tgc` with the temp (`replaceFile()`, §3.3; the
+   card copy of the same name goes: the device's own copy is the one it used
+   last, e.g. an update fetched while the card was out), then remove the
+   LittleFS file.
 4. If the moved deck is the one NVS `pack` names, `pack` is rewritten to its
    new path, so the same deck opens.
 
@@ -225,7 +236,8 @@ and heap figures of §6 remain open.
 - `storage/DeckFiles` (pure, `test_storage`): the deck paths of the two
   places (`/packs/<file>` and `/sd/tamagotcho/decks/<file>`; `placeOf()` reads
   the place from the path), the listing filter (`*.tgc`, not hidden: no temp,
-  no Mac `._` file), the merge by file name (`mergeDecks()`), the move's room
+  no Mac `._` file), the merge by file name, without regard to ASCII case since FAT ignores it
+  (`mergeDecks()`, `deckNameEquals()`, `sameDeckFile()`), the move's room
   rule (`moveFit()`), the reserves (`kCardReserveBytes` 256 KB: the progress
   copy plus cluster rounding; LittleFS keeps its 96 KB) and the GB of About
   (`formatGb()`, GiB rounded down).
@@ -273,6 +285,12 @@ The core gives a FAT file a 4 KB stdio buffer; a deck opened for reading on
 the card gets 512 bytes (one sector: less heap, no 4 KB read behind each
 glyph). The first mount of a card whose FSINFO has no free count reads the
 whole FAT once (logged in ms); FatFs writes the count back on the next write.
+
+**Names are case-insensitive.** FAT ignores case, so `N5-en.tgc` on the card
+is `n5-en.tgc`: the same deck for the deck list, the loaded deck, a catalog's
+duplicate rows (the first is kept) and a closing before a replace. A deck
+found under another case is taken under the name the disk has. Two files in
+LittleFS whose names differ only in case stay two files there.
 
 **Which copy wins.** With the same file name in both places, the deck list
 shows and loads LittleFS's copy (§3.6: the device's copy is the one it used
@@ -333,7 +351,11 @@ copy, and `/api/stats` has `card` (state, free and total bytes) and a
 **Progress copy.** Written whenever the device saves for a sleep (the idle
 and explicit deep sleeps, the critical battery, and the dark panel on USB)
 and after a restore, through `/tamagotcho/.progress.tmp`; `srs.bin`, else the
-`.bak` a cut save left, as the portal's download serves.
+`.bak` a cut save left, as the portal's download serves. Only from a state file
+the store loaded or wrote: a store that failed to load keeps the damaged (or
+newer-version) file on disk on purpose (docs/srs.md section 4), and copying it
+would replace the card's last good backup with it. A restore reloads the file
+it swapped in, so that copy is the store's own.
 
 **Sizes** (`TGC_VERSION=v0.0.0-cmp`, against `c8d2e0b`): see
 docs/decisions.md, "microSD: as built".

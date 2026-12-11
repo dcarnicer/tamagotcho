@@ -50,6 +50,49 @@ struct KeyEvent {
     bool down = false;
 };
 
+// The board's events between update() and the app's nextKeyEvent(): a bounded
+// FIFO. The TCA8418's FIFO is read faster than a blocking screen drains it
+// (waitNotice() waits 4 s), so overflow is normal. A full queue drops its
+// oldest event, queues the Key::None up marker (a release may have been among
+// the dropped events) and then the new event, so the marker is always delivered
+// before the newest state and the next push cannot overwrite it.
+class KeyEventQueue {
+public:
+    static constexpr int kCapacity = 16;
+
+    void push(const KeyEvent& e) {
+        if (count_ == kCapacity) {
+            drop();                            // the oldest event goes
+            append(KeyEvent{Key::None, false});  // every key is up: events were lost
+            drop();                            // room for the event itself
+        }
+        append(e);
+    }
+
+    bool pop(KeyEvent* out) {
+        if (count_ == 0) return false;
+        if (out) *out = items_[head_];
+        drop();
+        return true;
+    }
+
+    int size() const { return count_; }
+
+private:
+    void append(const KeyEvent& e) {
+        items_[(head_ + count_) % kCapacity] = e;
+        ++count_;
+    }
+    void drop() {
+        head_ = (head_ + 1) % kCapacity;
+        --count_;
+    }
+
+    KeyEvent items_[kCapacity];
+    int head_ = 0;
+    int count_ = 0;
+};
+
 // ---------------------------------------------------------------- Cardputer
 // The keyboard as printed: 4 rows of 14 keys, row 0 at the top
 // (` 1 2 3 4 5 6 7 8 9 0 - = del), row 1 (tab q ... \), row 2

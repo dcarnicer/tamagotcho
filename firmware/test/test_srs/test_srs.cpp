@@ -13,6 +13,7 @@
 #include "quiz/Quiz.h"
 #include "srs/DeckProgress.h"
 #include "srs/Queue.h"
+#include "srs/SavePolicy.h"
 #include "srs/Srs.h"
 #include "srs/SrsStore.h"
 #include "srs/WallClock.h"
@@ -864,6 +865,31 @@ void test_queue_new_cap_per_deck() {
     TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(q.remaining()));
 }
 
+// The queue remembers the day it was built on: a rollover while the device
+// stays awake shows up as dayChanged() until the app rebuilds.
+void test_queue_day_changed() {
+    std::vector<CardSpec> cs = {{0x65E5, "day", "ニチ", "ひ", {}},
+                                {0x6708, "month", "ゲツ", "つき", {}}};
+    auto buf = makePack(cs, glyphsFor(cs));
+    MemorySource src(buf);
+    PackReader pack;
+    TEST_ASSERT_EQUAL(PackError::Ok, pack.open(src));
+
+    SrsStore srs;
+    MemoryIo io;
+    srs.begin(io);
+    srs.setToday(5);
+    XorShiftRng rng(1);
+    Queue q;
+    TEST_ASSERT_FALSE(q.dayChanged());  // before the first rebuild
+    q.rebuild(pack, srs, rng);
+    TEST_ASSERT_FALSE(q.dayChanged());
+    srs.setToday(6);
+    TEST_ASSERT_TRUE(q.dayChanged());
+    q.rebuild(pack, srs, rng);
+    TEST_ASSERT_FALSE(q.dayChanged());
+}
+
 void test_queue_no_repeat_within_session() {
     std::vector<CardSpec> cs = modeCards(5);
     auto buf = makePack(cs, glyphsFor(cs));
@@ -1103,6 +1129,21 @@ void test_streak_first_answer_on_day_zero() {
     TEST_ASSERT_EQUAL_UINT16(2, s.streakBest());
 }
 
+// The grade from an answer (docs/srs.md section 3): a miss is Again, a slow
+// correct answer Hard, a fast one Good; `slow_ms` 0xFFFF turns Hard off, so an
+// answer left on screen overnight is still Good.
+void test_grade_for() {
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Again), static_cast<int>(gradeFor(false, 0, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Again),
+                          static_cast<int>(gradeFor(false, 999999, kSlowMsOff)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Good), static_cast<int>(gradeFor(true, 2999, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Hard), static_cast<int>(gradeFor(true, 3000, 3000)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Good),
+                          static_cast<int>(gradeFor(true, 8u * 3600u * 1000u, kSlowMsOff)));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Grade::Hard),
+                          static_cast<int>(gradeFor(true, 8u * 3600u * 1000u, 3000)));
+}
+
 void test_review_ms_saturation() {
     SrsStore s;
     MemoryIo io;
@@ -1336,7 +1377,7 @@ void test_forget_on_delete_keeps_shared() {
     const Stats before = s.stats();
 
     // Delete N5 while Jouyou stays: 日 and 水 go, 月 and 火 are Jouyou's too.
-    const std::vector<uint32_t> gone = forgetOnDelete(deck, keep);
+    const std::vector<uint32_t> gone = forgetOnDelete(deck, keep, true);
     TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(gone.size()));
     TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(s.forget(gone.data(), gone.size())));
     TEST_ASSERT_NULL(s.find(kHi));
@@ -1347,7 +1388,7 @@ void test_forget_on_delete_keeps_shared() {
     TEST_ASSERT_NOT_NULL(s.find(kDo));  // not this deck's: never touched
 
     // Then delete Jouyou with no deck left: all of its kanji go.
-    const std::vector<uint32_t> rest = forgetOnDelete(keep, {});
+    const std::vector<uint32_t> rest = forgetOnDelete(keep, {}, true);
     TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(s.forget(rest.data(), rest.size())));
     TEST_ASSERT_EQUAL_UINT32(1, static_cast<uint32_t>(s.count()));  // 土
 
@@ -1359,6 +1400,11 @@ void test_forget_on_delete_keeps_shared() {
     TEST_ASSERT_EQUAL_UINT32(before.streakBest, after.streakBest);
     TEST_ASSERT_EQUAL_UINT32(1, after.seen);
     TEST_ASSERT_EQUAL_UINT32(0, after.learned);
+
+    // Another deck that does not read (keepComplete false): nothing is forgotten,
+    // whatever the deleted deck has.
+    TEST_ASSERT_TRUE(forgetOnDelete(deck, keep, false).empty());
+    TEST_ASSERT_TRUE(forgetOnDelete(deck, {}, false).empty());
 
     // A pack that does not read gives nothing to forget.
     std::vector<uint8_t> bad = bn5;
@@ -2125,6 +2171,21 @@ void test_intro_time_capped() {
 // The steps on the intro day are same-day reviews (w[17], w[18]): a Good is
 // x1.41 (0.40 -> 0.56 d), an Again x0.50 and D + ~1.5. The first grade
 // clears bit1 and keeps bit0 (introduced today); it is an answer.
+// One question's time on screen counts at most kAnswerMsCap: a question left
+// on USB power overnight is not eight hours of study (grading still uses the
+// real time, so it is Hard).
+void test_answer_time_capped() {
+    SrsStore s;
+    MemoryIo io;
+    s.begin(io);
+    s.addAnswerMs(1500);
+    TEST_ASSERT_EQUAL_UINT32(1500, s.reviewMs());
+    s.addAnswerMs(8u * 3600u * 1000u);
+    TEST_ASSERT_EQUAL_UINT32(1500 + kAnswerMsCap, s.reviewMs());
+    s.addAnswerMs(kAnswerMsCap);
+    TEST_ASSERT_EQUAL_UINT32(1500 + 2 * kAnswerMsCap, s.reviewMs());
+}
+
 void test_learning_grade_same_day() {
     SrsStore s;
     MemoryIo io;
@@ -2920,8 +2981,156 @@ void test_queue_learning_session_cap() {
     TEST_ASSERT_EQUAL_UINT32(10 * 3, static_cast<uint32_t>(q.remaining()));
 }
 
+// The rules of srs/SavePolicy.h, which app/SrsSave applies to every flush
+// point (docs/srs.md section 4): write when an answer is pending or the file on
+// disk is the store's own, and badge a failure with the loop's flush window.
+void test_save_policy_may_write() {
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(true, true));    // answers pending
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(true, false));   // the first answer after a failed load
+    TEST_ASSERT_TRUE(SavePolicy::mayWrite(false, true));   // the clock's day carry, a setting
+    TEST_ASSERT_FALSE(SavePolicy::mayWrite(false, false)); // a damaged or newer file stays
+}
+
+void test_save_policy_retry_window() {
+    SavePolicy p;
+    TEST_ASSERT_TRUE(p.retryDue(0));  // nothing has failed
+    p.failed(1000);
+    TEST_ASSERT_TRUE(p.waiting());
+    TEST_ASSERT_FALSE(p.retryDue(1000));
+    TEST_ASSERT_FALSE(p.retryDue(1000 + SavePolicy::kRetryMs - 1));
+    TEST_ASSERT_TRUE(p.retryDue(1000 + SavePolicy::kRetryMs));
+    p.succeeded();
+    TEST_ASSERT_FALSE(p.waiting());
+    TEST_ASSERT_TRUE(p.retryDue(1000));
+    // millis() wraps: a failure just before the wrap is due just after it.
+    p.failed(0xFFFFFFFFu - 1000u);
+    TEST_ASSERT_FALSE(p.retryDue(0xFFFFFFFFu - 500u));
+    TEST_ASSERT_TRUE(p.retryDue(0xFFFFFFFFu - 1000u + SavePolicy::kRetryMs));
+}
+
 void setUp() {}
 void tearDown() {}
+
+// --------------------------------------------------- main file and backup
+// A serialized store with `n` tracked kanji from `firstCp` and `answers`
+// lifetime answers (docs/srs.md section 4).
+std::vector<uint8_t> storeBytes(uint32_t firstCp, uint32_t n, uint32_t answers) {
+    SrsStore s;
+    MemoryIo tmp;
+    s.begin(tmp);
+    s.setToday(5);
+    for (uint32_t i = 0; i < n; ++i) s.getOrCreate(firstCp + i).reps = 1;
+    s.setAnsweredTotal(answers);
+    std::vector<uint8_t> out;
+    TEST_ASSERT_TRUE(s.serialize(out));
+    return out;
+}
+
+// The same bytes with one bit flipped in the first record: the CRC fails.
+std::vector<uint8_t> flipped(std::vector<uint8_t> v) {
+    v[kSrsHeaderSize + 4] ^= 0x10;
+    return v;
+}
+
+void test_backup_used_when_main_corrupt() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.bytes = flipped(storeBytes(0x4E00, 5, 9));
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    TEST_ASSERT_TRUE(srs.loadedFromBackup());
+    TEST_ASSERT_TRUE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(srs.count()));
+    TEST_ASSERT_EQUAL_UINT32(7, srs.answeredTotal());
+}
+
+void test_backup_used_when_main_truncated_or_missing() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    std::vector<uint8_t> truncated = storeBytes(0x4E00, 5, 9);
+    truncated.resize(truncated.size() - 3);
+
+    MemoryIo cut;
+    cut.bytes = truncated;
+    cut.backup = good;
+    SrsStore a;
+    TEST_ASSERT_TRUE(a.begin(cut));
+    TEST_ASSERT_TRUE(a.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(7, a.answeredTotal());
+
+    MemoryIo missing;  // no main file at all, a cut between the two renames
+    missing.backup = good;
+    SrsStore b;
+    TEST_ASSERT_TRUE(b.begin(missing));
+    TEST_ASSERT_TRUE(b.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(3, static_cast<uint32_t>(b.count()));
+}
+
+void test_main_wins_over_backup() {
+    MemoryIo io;
+    io.bytes = storeBytes(0x4E00, 3, 7);
+    io.backup = storeBytes(0x4E00, 5, 9);  // differs, and is valid too
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    TEST_ASSERT_FALSE(srs.loadedFromBackup());
+    TEST_ASSERT_FALSE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(7, srs.answeredTotal());
+}
+
+void test_both_corrupt_loads_nothing() {
+    MemoryIo io;
+    io.bytes = flipped(storeBytes(0x4E00, 3, 7));
+    io.backup = flipped(storeBytes(0x4E00, 5, 9));
+    SrsStore srs;
+    TEST_ASSERT_FALSE(srs.begin(io));
+    TEST_ASSERT_FALSE(srs.loadedFromBackup());
+    TEST_ASSERT_FALSE(io.fromBackup);
+    TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(srs.count()));
+    TEST_ASSERT_EQUAL_UINT32(0, srs.answeredTotal());
+}
+
+// The save after a backup load: the damaged main file is dropped, not rotated
+// over the backup, so the backup keeps the last good state until the new main
+// file is in place; the next save rotates normally again.
+void test_save_after_backup_keeps_backup() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.bytes = flipped(good);
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+
+    srs.setToday(6);
+    srs.grade(0x4E00, Grade::Good, 6, 0, 0.5f);
+    TEST_ASSERT_TRUE(srs.save(io));
+    TEST_ASSERT_TRUE(io.backup == good);
+    TEST_ASSERT_FALSE(io.fromBackup);
+
+    SrsStore again;
+    TEST_ASSERT_TRUE(again.begin(io));
+    TEST_ASSERT_FALSE(again.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(srs.answeredTotal(), again.answeredTotal());
+
+    const std::vector<uint8_t> before = io.bytes;
+    srs.grade(0x4E00, Grade::Good, 6, 0, 0.5f);
+    TEST_ASSERT_TRUE(srs.save(io));
+    TEST_ASSERT_TRUE(io.backup == before);
+}
+
+// A cut after the damaged main file was dropped but before the new one is in
+// place leaves only the backup: it must still load.
+void test_backup_alone_loads_after_cut() {
+    const std::vector<uint8_t> good = storeBytes(0x4E00, 3, 7);
+    MemoryIo io;
+    io.backup = good;
+    SrsStore srs;
+    TEST_ASSERT_TRUE(srs.begin(io));
+    io.bytes.clear();  // the damaged file was removed, the new one not yet renamed in
+    SrsStore after;
+    TEST_ASSERT_TRUE(after.begin(io));
+    TEST_ASSERT_TRUE(after.loadedFromBackup());
+    TEST_ASSERT_EQUAL_UINT32(7, after.answeredTotal());
+}
 
 int main() {
     UNITY_BEGIN();
@@ -2945,6 +3154,7 @@ int main() {
     RUN_TEST(test_queue_due_before_new);
     RUN_TEST(test_queue_new_cap_resets_on_new_day);
     RUN_TEST(test_queue_new_cap_per_deck);
+    RUN_TEST(test_queue_day_changed);
     RUN_TEST(test_queue_no_repeat_within_session);
     RUN_TEST(test_queue_relearn_requeues_and_caps);
     RUN_TEST(test_queue_interleaves_modes);
@@ -2952,6 +3162,8 @@ int main() {
     RUN_TEST(test_streak);
     RUN_TEST(test_streak_first_answer_on_day_zero);
     RUN_TEST(test_review_ms_saturation);
+    RUN_TEST(test_grade_for);
+    RUN_TEST(test_answer_time_capped);
     RUN_TEST(test_serialize_new_header_roundtrip);
     RUN_TEST(test_serialize_old_file_has_defaults);
     RUN_TEST(test_again_total);
@@ -2995,5 +3207,13 @@ int main() {
     RUN_TEST(test_queue_learning_forget);
     RUN_TEST(test_queue_learning_study_more);
     RUN_TEST(test_queue_learning_session_cap);
+    RUN_TEST(test_backup_used_when_main_corrupt);
+    RUN_TEST(test_backup_used_when_main_truncated_or_missing);
+    RUN_TEST(test_main_wins_over_backup);
+    RUN_TEST(test_both_corrupt_loads_nothing);
+    RUN_TEST(test_save_after_backup_keeps_backup);
+    RUN_TEST(test_backup_alone_loads_after_cut);
+    RUN_TEST(test_save_policy_may_write);
+    RUN_TEST(test_save_policy_retry_window);
     return UNITY_END();
 }

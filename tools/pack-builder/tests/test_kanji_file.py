@@ -7,6 +7,7 @@ import pytest
 
 from tamagotcho_pack import build, cli, paths
 from tamagotcho_pack.build import default_deck_name_from_file
+from tamagotcho_pack import kanjidic
 from tamagotcho_pack.kanjidic import make_cards, parse_kanji_file, parse_kanjidic
 
 XML = Path(__file__).parent / "data" / "mini_kanjidic2.xml"
@@ -159,3 +160,32 @@ def test_cli_kanji_file_conflicts_with_wanikani(tmp_path, capsys):
                    "--wanikani-token", "token", "-o", str(tmp_path / "out.tgc")])
     assert rc == 2
     assert "--kanji-file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [6, "5", True, [5]])
+def test_load_new_jlpt_rejects_levels_outside_1_to_5(tmp_path, value):
+    # A card's jlpt byte is a level 1..5 (docs/pack-format.md). 0 and null mean
+    # "no level"; anything else must be an integer in range, or the load fails.
+    levels = tmp_path / "kanji.json"
+    levels.write_text(json.dumps({"日": {"jlpt_new": 5}, "月": {"jlpt_new": value}}),
+                      encoding="utf-8")
+    with pytest.raises(ValueError, match="'月'"):
+        kanjidic.load_new_jlpt(levels)
+
+
+def test_load_new_jlpt_accepts_levels_and_no_level(tmp_path):
+    levels = tmp_path / "kanji.json"
+    levels.write_text(json.dumps({"日": {"jlpt_new": 1}, "月": {"jlpt_new": None},
+                                  "火": {"jlpt_new": 5}, "水": {"jlpt_new": 0},
+                                  "木": {}, "ab": {"jlpt_new": 9}}), encoding="utf-8")
+    assert kanjidic.load_new_jlpt(levels) == {NICHI: 1, HI: 5}
+
+
+def test_cli_build_stops_on_a_bad_jlpt_level(tmp_path, monkeypatch, capsys):
+    levels = tmp_path / "kanji.json"
+    levels.write_text(json.dumps({"日": {"jlpt_new": 7}}), encoding="utf-8")
+    monkeypatch.setattr(paths, "KANJIDIC_GZ", XML)
+    monkeypatch.setattr(paths, "KANJI_JSON", levels)
+    rc = cli.main(["build", "--jlpt", "5", "-o", str(tmp_path / "x.tgc")])
+    assert rc == 2
+    assert "jlpt_new" in capsys.readouterr().err

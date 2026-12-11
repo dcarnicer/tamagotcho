@@ -173,10 +173,14 @@ bool netProgress(size_t done, size_t total, void*) {
     return true;
 }
 
-// The transfer returned: presses made meanwhile must not act now.
+// The transfer returned: presses made meanwhile must not act now, and the
+// result (a note, an error) gets the full idle time to be read: a transfer may
+// have run for minutes, longer than kSleepAfterMs, and the radio is often off
+// again by the next powerTick() (which then ignores gNetActivityAt).
 void netTransferEnd() {
     gNetBusy = false;
     gNetActivityAt = millis();
+    gLastInputAt = gNetActivityAt;
     gSwallowInput = true;
 }
 

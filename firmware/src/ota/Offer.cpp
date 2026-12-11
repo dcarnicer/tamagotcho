@@ -14,6 +14,16 @@ bool manifestReadAllowed(const char* runningVersion, bool urlOverridden) {
     return urlOverridden || isReleaseBuild(runningVersion);
 }
 
+// The same version: numerically when both parse, else as text (a development
+// build's `git describe` has no order to compare).
+bool sameVersion(const char* a, const char* b) {
+    FirmwareVersion va, vb;
+    const bool parsedA = parseFirmwareVersion(a, std::strlen(a), &va);
+    const bool parsedB = parseFirmwareVersion(b, std::strlen(b), &vb);
+    if (parsedA && parsedB) return compareFirmwareVersions(va, vb) == 0;
+    return std::strcmp(a, b) == 0;
+}
+
 Offer offerFor(const ManifestParse& m, const OfferInput& in) {
     Offer o;
     if (m.error != ManifestError::Ok) return o;  // BadManifest
@@ -32,7 +42,7 @@ Offer offerFor(const ManifestParse& m, const OfferInput& in) {
         o.verdict = OfferVerdict::UpToDate;
         return o;
     }
-    if (in.rolledBack && *in.rolledBack && m.version == in.rolledBack) {
+    if (in.rolledBack && *in.rolledBack && sameVersion(m.version.c_str(), in.rolledBack)) {
         o.verdict = OfferVerdict::RolledBack;
         return o;
     }

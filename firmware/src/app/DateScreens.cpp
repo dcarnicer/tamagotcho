@@ -11,6 +11,7 @@
 #include "app/Net.h"
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "render/Widgets.h"
 #include "srs/TimeZone.h"
@@ -368,8 +369,9 @@ void applyDate() {
                   : r == tgc::ManualDate::Same       ? "same day"
                                                      : "rejected",
                   (unsigned)gSrs.today(), date);
-    gSrs.save(gSrsIo);
-    gDirty = 0;
+    // Persists the stepped days. A store that failed to load is not written
+    // over: the change stays in memory until the first answer (section 4).
+    saveProgress(millis());
     gQueue.rebuild(*gPack, gSrs, gRng);
     if (gAfterDate != Screen::Quiz) {
         refreshAfterRebuild(gBeforeMenu, true);  // an intro behind the settings

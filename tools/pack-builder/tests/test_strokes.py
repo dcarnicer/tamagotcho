@@ -201,3 +201,42 @@ def test_preview_strokes_mode():
     img, info = render_preview(p, 0x65E5, "strokes", 135, 240, 2)
     assert img.size == (270, 480)
     assert info["stroke_count"] == 4 and info["missing"] == []
+
+
+# ------------------------------------------------------------ writer limits
+# docs/pack-format.md, "Limits": the reader refuses these, so the writer must.
+
+def test_write_pack_rejects_too_many_strokes():
+    from tamagotcho_pack.pack import MAX_STROKES
+    mask = StrokeMask(0, 0, 1, 1, b"\x80")
+    ok = [mask] * MAX_STROKES
+    write_pack([_card()], _glyphs(), "mini", "en", 32, 16, 12, 12, 10, build_time=1,
+               strokes=[ok], strokes_px=32)
+    with pytest.raises(ValueError, match="strokes"):
+        write_pack([_card()], _glyphs(), "mini", "en", 32, 16, 12, 12, 10, build_time=1,
+                   strokes=[ok + [mask]], strokes_px=32)
+
+
+def test_write_pack_rejects_glyph_larger_than_twice_its_px():
+    from tamagotcho_pack.glyphs import pack_4bpp
+
+    def with_set1(w: int) -> list[Glyph]:
+        # A set 1 glyph w x 1 (its bitmap has to match its size); set 1 is 16 px.
+        return [_glyphs()[0], Glyph(0x65E5, 1, w, 1, 0, -16, 16, pack_4bpp([0] * w, w, 1))]
+
+    write_pack([_card()], with_set1(32), "mini", "en", 32, 16, 12, 12, 10, build_time=1)
+    with pytest.raises(ValueError, match="twice"):
+        write_pack([_card()], with_set1(33), "mini", "en", 32, 16, 12, 12, 10, build_time=1)
+
+
+def test_write_pack_rejects_string_over_1024_bytes():
+    from tamagotcho_pack.pack import MAX_STRING_BYTES
+    ok = Card(0x65E5, ["a" * MAX_STRING_BYTES], [], [], jlpt=5, strokes=4)
+    write_pack([ok], _glyphs(), "mini", "en", 32, 16, 12, 12, 10, build_time=1)
+    long = Card(0x65E5, ["a" * (MAX_STRING_BYTES + 1)], [], [], jlpt=5, strokes=4)
+    with pytest.raises(ValueError, match="bytes"):
+        write_pack([long], _glyphs(), "mini", "en", 32, 16, 12, 12, 10, build_time=1)
+    # The limit counts UTF-8 bytes, not characters: 342 x 3 bytes = 1026.
+    multibyte = Card(0x65E5, ["日" * 342], [], [], jlpt=5, strokes=4)
+    with pytest.raises(ValueError, match="bytes"):
+        write_pack([multibyte], _glyphs(), "mini", "en", 32, 16, 12, 12, 10, build_time=1)

@@ -74,6 +74,50 @@ void test_deck_file_names() {
     TEST_ASSERT_EQUAL('.', fileNameOf(kCardProgressTmp)[0]);
 }
 
+// Names compare without regard to ASCII case (FAT): one deck, whichever place.
+void test_name_case() {
+    TEST_ASSERT_TRUE(deckNameEquals("n5-en.tgc", "N5-EN.tgc"));
+    TEST_ASSERT_TRUE(deckNameEquals("n5-en.tgc", "n5-en.tgc"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5-en.tgc", "n5-es.tgc"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5-en.tgc", "n5-en.tgc.bak"));
+    TEST_ASSERT_FALSE(deckNameEquals("n5_en.tgc", "n5-en.tgc"));  // only letters fold
+    TEST_ASSERT_TRUE(sameDeckFile("/packs/N5-en.tgc", "/sd/tamagotcho/decks/n5-EN.tgc"));
+    TEST_ASSERT_FALSE(sameDeckFile("/packs/n5-en.tgc", "/packs/n5-es.tgc"));
+    TEST_ASSERT_TRUE(sameDeckFile("N5-en.tgc", "/packs/n5-en.tgc"));
+    TEST_ASSERT_FALSE(sameDeckFile("", "/packs/n5-en.tgc"));
+    // The merge: the card's N5-EN.tgc is the device's n5-en.tgc, so it is shadowed.
+    const std::vector<DeckFile> m = mergeDecks({deck(DeckPlace::Device, "n5-en.tgc", 700)},
+                                               {deck(DeckPlace::Card, "N5-EN.tgc", 650)});
+    TEST_ASSERT_EQUAL(1, (int)m.size());
+    TEST_ASSERT_TRUE(m[0].place == DeckPlace::Device);
+    TEST_ASSERT_EQUAL_STRING("n5-en.tgc", m[0].name.c_str());
+}
+
+// The stricter rule the portal's writers (upload, URL download, and so delete)
+// use: what a folder listing keeps, plus the writers' character set and length.
+void test_deck_file_name_safe() {
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("n5-en.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("a.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe("N5_EN-1.tgc"));
+    TEST_ASSERT_TRUE(deckFileNameIsSafe(std::string(44, 'a') + ".tgc"));  // 48 characters
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(std::string(45, 'a') + ".tgc"));  // 49
+    // Hidden names are what the upload bug list names: stored, but never listed
+    // (isDeckFileName skips them) and never removed as a temp.
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(".a.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("._n5-en.tgc"));
+    for (const char* tmp : {kFetchTmpName, kUploadTmpName, kMoveTmpName})
+        TEST_ASSERT_FALSE_MESSAGE(deckFileNameIsSafe(tmp), tmp);
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(".tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("n5-en.TGC"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("a..b.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("../x.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("a b.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe("n5/en.tgc"));
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(std::string("a.tgc\0.png", 10)));  // an embedded NUL
+    TEST_ASSERT_FALSE(deckFileNameIsSafe(""));
+}
+
 // One row per file name, sorted by it; the device's copy wins a tie.
 void test_merge() {
     const std::vector<DeckFile> device = {deck(DeckPlace::Device, "n5-en.tgc", 700),
@@ -138,12 +182,28 @@ void test_format_gb() {
     TEST_ASSERT_EQUAL_STRING("29", small);
 }
 
+void test_replaced_names() {
+    TEST_ASSERT_EQUAL_STRING("/packs/.n5-en.tgc.old", replacedPathOf("/packs/n5-en.tgc").c_str());
+    TEST_ASSERT_EQUAL_STRING("/sd/tamagotcho/.progress.bin.old",
+                             replacedPathOf("/sd/tamagotcho/progress.bin").c_str());
+    std::string orig;
+    TEST_ASSERT_TRUE(replacedNameOf(".n5-en.tgc.old", &orig));
+    TEST_ASSERT_EQUAL_STRING("n5-en.tgc", orig.c_str());
+    TEST_ASSERT_FALSE(replacedNameOf("n5-en.tgc.old", nullptr));  // visible: not ours
+    TEST_ASSERT_FALSE(replacedNameOf(".old", nullptr));
+    TEST_ASSERT_FALSE(replacedNameOf(".n5-en.tgc", nullptr));
+    TEST_ASSERT_FALSE(replacedNameOf(".fetch.tmp", nullptr));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_paths);
     RUN_TEST(test_deck_file_names);
+    RUN_TEST(test_name_case);
+    RUN_TEST(test_deck_file_name_safe);
     RUN_TEST(test_merge);
     RUN_TEST(test_move_fit);
     RUN_TEST(test_format_gb);
+    RUN_TEST(test_replaced_names);
     return UNITY_END();
 }

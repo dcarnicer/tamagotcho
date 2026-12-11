@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "storage/DeckFiles.h"
+
 namespace tgc {
 
 namespace {
@@ -265,9 +267,10 @@ CatalogParse parseCatalog(const char* text, size_t len, const char* catalogUrl) 
             ++r.skipped;
             continue;
         }
+        // The same file on the card (FAT ignores case), so "N5-EN" repeats "n5-en".
         bool dup = false;
         for (const CatalogEntry& prev : r.entries)
-            if (prev.name == e.name) dup = true;
+            if (tgc::deckNameEquals(prev.name, e.name)) dup = true;
         if (dup) {
             ++r.skipped;
             continue;

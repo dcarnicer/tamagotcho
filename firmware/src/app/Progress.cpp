@@ -15,6 +15,7 @@
 #include "app/Quiz.h"
 #include "app/ScreenKit.h"
 #include "app/Settings.h"
+#include "app/SrsSave.h"
 #include "app/UiStrings.h"
 #include "pack/PackReader.h"
 #include "platform/FsPackSource.h"
@@ -33,41 +34,44 @@ namespace app {
 
 namespace {
 
-// Writes the state file through the safe path (temp + rename). False when it
-// failed; the answers not yet saved then stay counted for the next flush.
-bool saveProgress() {
-    if (!gSrs.save(gSrsIo)) {
-        Serial.printf("srs: save failed\n");
+// The code points of the pack at `path`, sorted and unique. False when it does
+// not read: its kanji are then unknown, which is not the same as an empty deck.
+bool packCodepoints(const String& path, std::vector<uint32_t>* cps) {
+    cps->clear();
+    tgc::FsPackSource src(tgc::storage::openFile(path));
+    if (!src.ok() || tgc::readPackCodepoints(src, cps) != tgc::PackError::Ok) {
+        cps->clear();
         return false;
     }
-    gDirty = 0;
+    tgc::sortUnique(*cps);
     return true;
-}
-
-// The code points of the pack at `path`, sorted and unique; none when it does
-// not read (its kanji cannot be known, so nothing of it is forgotten).
-std::vector<uint32_t> packCodepoints(const String& path) {
-    std::vector<uint32_t> cps;
-    tgc::FsPackSource src(tgc::storage::openFile(path));
-    if (src.ok()) tgc::readPackCodepoints(src, &cps);
-    tgc::sortUnique(cps);
-    return cps;
 }
 
 // The code points of every deck file but `except`, in both places, sorted and
 // unique: a copy of the same deck in the other place counts as another deck,
-// since it stays (and shows) once `except` is gone.
-std::vector<uint32_t> otherDecksCodepoints(const String& except) {
+// since it stays (and shows) once `except` is gone. False when that set may be
+// incomplete: a deck does not read, or the card holds decks that cannot be
+// listed (its state is Removed or Unreadable, and listFiles() lists nothing
+// without a mounted card).
+bool otherDecksCodepoints(const String& except, std::vector<uint32_t>* all) {
+    all->clear();
+    const tgc::storage::CardState card = tgc::storage::cardState();
+    bool complete = card != tgc::storage::CardState::Removed &&
+                    card != tgc::storage::CardState::Unreadable;
     std::vector<String> packs;
     tgc::storage::listAllDecks(packs);
-    std::vector<uint32_t> all;
+    std::vector<uint32_t> cps;
     for (const String& p : packs) {
         if (p == except) continue;
-        const std::vector<uint32_t> cps = packCodepoints(p);
-        all.insert(all.end(), cps.begin(), cps.end());
+        if (!packCodepoints(p, &cps)) {
+            Serial.printf("delete: %s does not read\n", p.c_str());
+            complete = false;
+            continue;
+        }
+        all->insert(all->end(), cps.begin(), cps.end());
     }
-    tgc::sortUnique(all);
-    return all;
+    tgc::sortUnique(*all);
+    return complete;
 }
 
 }  // namespace
@@ -90,13 +94,20 @@ bool portalDeleteDeck(const char* path, uint32_t* forgotten) {
     *forgotten = 0;
     const String p(path);
     if (!tgc::storage::exists(p)) return false;
-    const std::vector<uint32_t> deck = packCodepoints(p);
-    const std::vector<uint32_t> gone = tgc::forgetOnDelete(deck, otherDecksCodepoints(p));
+    std::vector<uint32_t> deck;
+    if (!packCodepoints(p, &deck))
+        Serial.printf("delete %s: the deck does not read, so its progress is kept\n", path);
+    std::vector<uint32_t> keep;
+    const bool keepComplete = otherDecksCodepoints(p, &keep);
+    if (!keepComplete)
+        Serial.printf("delete %s: another installed deck cannot be read, so no progress is "
+                      "forgotten\n", path);
+    const std::vector<uint32_t> gone = tgc::forgetOnDelete(deck, keep, keepComplete);
     const size_t n = gSrs.forget(gone.data(), gone.size());
-    const bool saved = n == 0 || saveProgress();
+    const bool saved = n == 0 || saveProgress(millis());
     closePackIfLoaded(p);  // LittleFS will not remove an open file
     const bool removed = tgc::storage::removeFile(p);
-    if (!saved) saveProgress();
+    if (!saved) saveProgress(millis());
     Serial.printf("delete %s: %s; progress of %u of its %u kanji forgotten, %u kanji left\n",
                   path, removed ? "ok" : "failed", (unsigned)n, (unsigned)deck.size(),
                   (unsigned)gSrs.count());
@@ -105,33 +116,53 @@ bool portalDeleteDeck(const char* path, uint32_t* forgotten) {
     return removed;
 }
 
+namespace {
+
+// Set by the first restore since boot. From then on the safety copy holds the
+// progress from before that restore, and a further restore must not replace it.
+bool gRestoredSinceBoot = false;
+// Where a restore after the first one keeps the state it displaces until the
+// reload has succeeded (then it is removed); the same job as the safety copy,
+// for a file the safety copy must keep.
+const char* const kUndoRestore = "/state/srs.undo-restore.bin";
+
+}  // namespace
+
 // The portal's POST /progress (WifiPortal::Hooks::onRestoreProgress): replace
 // the SRS state with the portal's validated temp file. Order matters: the
-// current state is saved and then kept as /state/srs.before-restore.bin, so a
-// failed rename or reload can put it back -- a restore never loses progress
-// (docs/srs.md section 4). The page posts its clock right after the redirect,
-// which aligns the restored day index with this device's date (section 5.1).
+// current state is saved and then kept, so a failed rename or reload can put it
+// back -- a restore never loses progress (docs/srs.md section 4). The first
+// restore since boot keeps it as /state/srs.before-restore.bin; a later one
+// since boot keeps the state it displaces under a scratch name, and removes it
+// only once the new state has loaded, so the safety copy stays the progress
+// from before the first restore. The page posts its clock right after the
+// redirect, which aligns the restored day index with this device's date
+// (section 5.1).
 bool portalRestoreProgress(const char* tmpPath) {
     if (!tmpPath || std::strcmp(tmpPath, tgc::WifiPortal::kProgressTmp) != 0) return false;
     const String tmp = tgc::WifiPortal::kProgressTmp;
     const String state = tgc::FsSrsFile::kPath;
     const String safety = tgc::FsSrsFile::kBeforeRestore;
+    const String undo = kUndoRestore;
+    const bool first = !gRestoredSinceBoot;
+    const String displaced = first ? safety : undo;
 
     // Persist the answers not yet flushed before they can be displaced.
-    if (!saveProgress()) return false;
+    if (!saveProgress(millis())) return false;
 
-    // Keep the live file. An old safety copy is replaced: it is this file's.
-    if (tgc::fsExists(safety) && !LittleFS.remove(safety)) {
-        Serial.printf("srs: restore: cannot remove the old safety copy\n");
+    // Keep the live file. An old copy at the displaced name is this file's: the
+    // safety copy is replaced only by the first restore since boot.
+    if (tgc::fsExists(displaced) && !LittleFS.remove(displaced)) {
+        Serial.printf("srs: restore: cannot remove the old copy of the previous state\n");
         return false;
     }
-    if (!LittleFS.rename(state, safety)) {
+    if (!LittleFS.rename(state, displaced)) {
         Serial.printf("srs: restore: cannot keep the current state\n");
         return false;
     }
     if (!LittleFS.rename(tmp, state)) {
         Serial.printf("srs: restore: rename failed, putting the previous state back\n");
-        LittleFS.rename(safety, state);
+        LittleFS.rename(displaced, state);
         return false;
     }
 
@@ -140,13 +171,15 @@ bool portalRestoreProgress(const char* tmpPath) {
         // does, put the previous file back rather than leave an empty store.
         Serial.printf("srs: restore: reload failed, putting the previous state back\n");
         tgc::fsRemoveIfExists(state);
-        LittleFS.rename(safety, state);
+        LittleFS.rename(displaced, state);
         gSrsLoaded = gSrs.begin(gSrsIo);
         gSrs.beginSession();
         gQueue.rebuild(*gPack, gSrs, gRng, extraNewToday());
         if (gPack->isOpen()) refreshAfterRebuild(gBeforeMenu, true);
         return false;
     }
+    if (!first) tgc::fsRemoveIfExists(undo);
+    gRestoredSinceBoot = true;
     gSrs.beginSession();
     gSrsLoaded = true;
     gBootDay = gSrs.today();
@@ -240,8 +273,11 @@ void resetSharedPreview() {
     listPacks(packs);
     std::vector<uint32_t> all;
     for (const String& p : packs) {
-        if (p == gCurrentPack) continue;
-        const std::vector<uint32_t> cps = packCodepoints(p);
+        if (sameDeck(p, gCurrentPack)) continue;
+        // A deck that does not read shares nothing in the preview (a count only;
+        // the reset itself forgets this deck's kanji whatever the others have).
+        std::vector<uint32_t> cps;
+        packCodepoints(p, &cps);
         if (tgc::deckResetPreview(gSrs, gResetCps, cps).shared == 0) continue;
         if (++gResetSharedDecks == 1) {
             tgc::PackInfo info;
@@ -267,7 +303,8 @@ void openResetConfirm() {
     } else if (!gPack->isOpen()) {
         snprintf(gResetNote, sizeof gResetNote, "%s", ui().summaryNoDeck);
     } else {
-        gResetCps = packCodepoints(gCurrentPack);
+        // An unreadable loaded deck shows as having nothing to reset.
+        packCodepoints(gCurrentPack, &gResetCps);
         resetSharedPreview();
         if (gResetPreview.records == 0)
             snprintf(gResetNote, sizeof gResetNote, "%s", ui().resetNothing);
@@ -346,7 +383,7 @@ void applyReset() {
         n = gSrs.forget(gResetCps.data(), gResetCps.size());
         snprintf(gMenuNote, sizeof gMenuNote, ui().resetDoneFmt, (unsigned)n);
     }
-    saveProgress();
+    saveProgress(millis());
     Serial.printf("progress: %s: %u kanji forgotten, %u left, %u answers\n",
                   gResetAll ? "everything" : gCurrentPack.c_str(), (unsigned)n,
                   (unsigned)gSrs.count(), (unsigned)gSrs.answeredTotal());
